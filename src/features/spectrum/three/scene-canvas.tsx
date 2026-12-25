@@ -18,7 +18,7 @@ import {
 } from "./view";
 import { demoFeatures } from "../audio-feature-timeline";
 import { useSceneFocus } from "../scene-focus";
-import { regionStyle } from "../regions";
+import { displayBounds, regionStyle } from "../regions";
 import {
   previewResizePending,
   settlePreviewResize,
@@ -54,6 +54,23 @@ export function ThreeSceneCanvas({
         ...regionStyle(settings),
         quality: settings.quality,
         masks: settings.masks,
+        // Card, lyric and wallpaper toggles can make the native host hide and
+        // show the WebView without changing the effect's own style. Include
+        // those layout controls so the presentation loop is woken after that
+        // transition instead of retaining the last desktop frame.
+        output: {
+          enabled: settings.enabled,
+          regionVisible: settings.regionVisible,
+          regions: settings.regions.map((region) => ({
+            id: region.id,
+            visible: region.visible,
+            bounds: region.bounds,
+          })),
+          card: settings.desktopCard.enabled,
+          lyrics: settings.lyrics.enabled,
+          wallpaper: settings.wallpaperDepth.enabled,
+          displayBounds: displayBounds(settings),
+        },
       }),
     [settings],
   );
@@ -80,7 +97,7 @@ export function ThreeSceneCanvas({
     }
   }, [settings.effect]);
   useEffect(() => {
-    const wasSuspended = current.current.suspended;
+    const previous = current.current;
     current.current = {
       settings,
       visualSignature,
@@ -91,7 +108,18 @@ export function ThreeSceneCanvas({
       interactive,
       onViewChange,
     };
-    if (wasSuspended !== suspended) wake.current?.();
+    // A native desktop setting can hide and show the WebView while the
+    // component remains mounted. Browsers may stop the pending RAF in that
+    // interval, so every output-affecting transition must explicitly wake it.
+    if (
+      previous.suspended !== suspended ||
+      previous.active !== active ||
+      previous.visualSignature !== visualSignature ||
+      previous.demo !== demo ||
+      previous.regionCount !== regionCount
+    ) {
+      wake.current?.();
+    }
   }, [
     settings,
     visualSignature,
@@ -587,6 +615,13 @@ export function ThreeSceneCanvas({
       observer?.disconnect();
       intersection?.disconnect();
       motion.reset();
+      try {
+        // Transparent desktop surfaces can retain their last compositor frame
+        // after a canvas is removed while the native window is hidden.
+        world?.clear();
+      } catch {
+        /* The WebGL context may already be lost during teardown. */
+      }
       world?.dispose();
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("pointerdown", down);

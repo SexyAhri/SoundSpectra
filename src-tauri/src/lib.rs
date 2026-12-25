@@ -239,8 +239,8 @@ fn commit_settings(
     {
         return Err("请先完成桌面位置调整，再修改装饰区域".into());
     }
+    let card_changed = settings.desktop_card != old.desktop_card;
     let display_changed = settings.enabled != old.enabled
-        || settings.desktop_card != old.desktop_card
         || settings.display_bounds() != old.display_bounds()
         || (settings.enabled
             && settings.display_bounds().is_some()
@@ -252,10 +252,21 @@ fn commit_settings(
             let _ = apply_display(&app, &old);
             return Err(error);
         }
+    } else if !editing && card_changed {
+        // Card appearance changes do not require hiding and re-parenting the
+        // desktop WebView. Keep its native hit window synchronized without
+        // interrupting the overlay's compositor.
+        if let Err(error) = card_window::sync(&app, &settings) {
+            return Err(error);
+        }
     }
     if let Err(error) = settings::write(&state.path, &settings) {
-        if !editing && display_changed {
-            let _ = apply_display(&app, &old);
+        if !editing {
+            if display_changed {
+                let _ = apply_display(&app, &old);
+            } else if card_changed {
+                let _ = card_window::sync(&app, &old);
+            }
         }
         return Err(error);
     }

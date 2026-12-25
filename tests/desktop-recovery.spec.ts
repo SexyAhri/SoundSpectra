@@ -25,6 +25,10 @@ test('a recreated overlay subscribes first and cannot restore stale layout over 
     window.showNewLayout = () => window.eventListeners['settings-changed']({ payload: {
       ...initial, desktopCard: { ...initial.desktopCard, variant: 'afternoon' }
     } });
+    window.setOutput = (enabled) => window.eventListeners['settings-changed']({ payload: {
+      ...initial, enabled,
+      desktopCard: { ...initial.desktopCard, variant: 'afternoon' }
+    } });
     ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(DesktopOverlay));
   ` }))
   await page.goto('/?window=overlay')
@@ -36,4 +40,8 @@ test('a recreated overlay subscribes first and cannot restore stale layout over 
   await page.evaluate(() => (window as any).finishSettings())
   await expect(page.locator('.music-card-afternoon')).toBeVisible()
   await expect(page.locator('.music-card-compact')).toHaveCount(0)
+  await page.evaluate(() => (window as any).setOutput(false))
+  await expect(page.locator('.music-card-afternoon')).toHaveCount(0)
+  await page.evaluate(() => (window as any).setOutput(true))
+  await expect(page.locator('.music-card-afternoon')).toBeVisible()
 })

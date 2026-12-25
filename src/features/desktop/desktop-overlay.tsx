@@ -50,6 +50,7 @@ export function DesktopOverlay() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const { bands, receivedAt, analysis } = useSpectrum();
+  const outputEnabled = settings.enabled || editing;
   const nowPlaying = useNowPlaying(settings.enabled, true);
   const colors = useCoverColors(
     settings,
@@ -145,16 +146,15 @@ export function DesktopOverlay() {
     <PerformanceProvider info={nowPlaying}>
       <SceneFocusProvider>
         <div className={`desktop-overlay ${editing ? "editing" : ""}`}>
-          {wallpaperNeedsSurface(settings.wallpaperDepth) &&
-            (settings.enabled || editing) && (
+          {wallpaperNeedsSurface(settings.wallpaperDepth) && outputEnabled && (
               <DesktopWallpaper
                 settings={settings.wallpaperDepth}
                 masks={settings.masks}
                 analysis={analysis}
-                active={(settings.enabled || editing) && !suspended}
+                active={outputEnabled && !suspended}
               />
             )}
-          {sceneRegions(settings)
+          {outputEnabled && sceneRegions(settings)
             .filter((region) => region.visible)
             .map((region) => {
               const bounds = relativeBounds(
@@ -183,7 +183,7 @@ export function DesktopOverlay() {
                     analysis={analysis}
                     demo={false}
                     desktop
-                    active={settings.enabled || editing}
+                    active={outputEnabled}
                     suspended={suspended}
                     regionCount={
                       sceneRegions(settings).filter((region) => region.visible)
@@ -193,7 +193,7 @@ export function DesktopOverlay() {
                 </div>
               );
             })}
-          {settings.desktopCard.enabled && (
+          {outputEnabled && settings.desktopCard.enabled && (
             <CardLayer
               zIndex={layerIndex(settings, "card")}
               settings={settings.desktopCard}
@@ -203,10 +203,10 @@ export function DesktopOverlay() {
               receivedAt={receivedAt}
               host={displayBounds(settings)}
               desktop
-              active={settings.enabled && !suspended}
+              active={outputEnabled && !suspended}
             />
           )}
-          {settings.lyrics.enabled && (
+          {outputEnabled && settings.lyrics.enabled && (
             <LyricLayer
               analysis={analysis}
               appearance={colors.settings}
@@ -222,7 +222,7 @@ export function DesktopOverlay() {
               info={nowPlaying}
               host={displayBounds(settings)}
               desktop
-              active={settings.enabled && !suspended}
+              active={outputEnabled && !suspended}
             />
           )}
           {editing && (
