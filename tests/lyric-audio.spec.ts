@@ -40,11 +40,14 @@ test('folded lighting responds to audio while lyric time stays fixed, and pauses
   await set({ audio: { bass: .9, body: .6, treble: .7, impact: .9, energy: .65 } })
   await expect(canvas).toHaveAttribute('data-audio-bands', '0.900,0.600,0.700')
   await expect(canvas).toHaveAttribute('data-time', '2600')
+  const normalFps = (await canvas.getAttribute('data-fps'))!
   expect((await canvas.screenshot({ path: 'artifacts/folded-curtain/audio-accent.png' })).equals(silent)).toBe(false)
   await expect(canvas).toHaveAttribute('data-echoes', '0')
   await set({ reduced: true })
   await expect(canvas).toHaveAttribute('data-audio-impact', '0.000')
   await set({ reduced: false, playing: false })
+  // Audio impact is already zero under reduced motion. Wait for the normal paused frame.
+  await expect(canvas).toHaveAttribute('data-fps', normalFps)
   await expect(canvas).toHaveAttribute('data-audio-impact', '0.000')
   const frames = await canvas.getAttribute('data-frames')
   await page.waitForTimeout(150)
