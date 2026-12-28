@@ -153,7 +153,7 @@ test("preview actions remain visible as borderless icons with hover and keyboard
     await expect(button).toHaveText("");
     await expect(button).toHaveCSS("border-top-width", "0px");
     await button.hover();
-    await expect(page.getByRole("tooltip")).toContainText(name);
+    await expect(page.getByRole("tooltip", { name })).toBeVisible();
   }
   const simulation = toolbar.getByRole("switch", { name: "模拟预览" });
   await simulation.click();
@@ -164,7 +164,7 @@ test("preview actions remain visible as borderless icons with hover and keyboard
   await page.keyboard.press("Tab");
   const guides = toolbar.getByRole("button", { name: "完成构图", exact: true });
   await expect(guides).toBeFocused();
-  await expect(page.getByRole("tooltip")).toContainText("完成构图");
+  await expect(page.getByRole("tooltip", { name: "完成构图" })).toBeVisible();
 });
 
 test("interface fades preserve modal closing under both system motion preferences", async ({ page }) => {
