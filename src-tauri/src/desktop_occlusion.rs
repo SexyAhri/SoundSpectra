@@ -212,13 +212,13 @@ pub fn start(app: tauri::AppHandle, state: Arc<AppState>) {
         while !state.shutdown.load(Ordering::Relaxed) {
             let editing = state.status.lock().map(|s| s.editing).unwrap_or(true);
             let windows = app.webview_windows();
-            let snapshot = if editing { None } else { snapshot() };
+            let snapshot = snapshot();
             gates.retain(|label, _| windows.contains_key(label));
             if let Ok(mut values) = state.desktop_occluded.lock() {
                 values.retain(|label, _| windows.contains_key(label));
             }
             for (label, window) in windows {
-                if label != "overlay" && !label.starts_with("rail-") {
+                if !crate::is_overlay(&label) && !label.starts_with("rail-") {
                     continue;
                 }
                 let handle = window.hwnd().ok().map(|h| h.0 as HWND);
@@ -229,7 +229,7 @@ pub fn start(app: tauri::AppHandle, state: Arc<AppState>) {
                     *gate = OcclusionGate::default();
                 }
                 let occluded = gate.update(
-                    !editing
+                    !(editing && label == "overlay")
                         && handle
                             .zip(snapshot.as_deref())
                             .is_some_and(|(handle, windows)| is_occluded(handle, windows)),

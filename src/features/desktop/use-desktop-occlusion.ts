@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { native } from "../spectrum/bridge";
 
 interface Occlusion {
@@ -15,7 +15,8 @@ export function useDesktopOcclusion() {
     let disposed = false,
       revision = 0;
     let stop: (() => void) | undefined;
-    void listen<Occlusion>("desktop://occlusion_changed", (event) => {
+    // An unscoped Tauri listener also receives events emitted to other windows.
+    void getCurrentWebviewWindow().listen<Occlusion>("desktop://occlusion_changed", (event) => {
       if (!disposed) {
         revision++;
         setOccluded(event.payload.occluded === true);
