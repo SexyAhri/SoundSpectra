@@ -142,7 +142,7 @@ test('automatic updates download, back up, install and restart in order without 
 
 test('automatic installation stops when configuration backup fails', async ({ page }) => {
   await nativeFixture(page, 'backup', true)
-  await expect(page.getByRole('alert')).toContainText('测试备份磁盘写入失败', { timeout: 15000 })
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('测试备份磁盘写入失败', { timeout: 15000 })
   const commands = await page.evaluate(() => (window as any).__commands as string[])
   expect(commands).toContain('plugin:updater|download')
   expect(commands).toContain('backup_configuration')
@@ -152,7 +152,7 @@ test('automatic installation stops when configuration backup fails', async ({ pa
 
 test('failed update checks can retry without installing anything', async ({ page }) => {
   await nativeFixture(page, 'check')
-  await expect(page.getByRole('alert')).toContainText('测试网络不可用')
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('测试网络不可用')
   await page.getByRole('dialog').getByRole('button', { name: '检查更新', exact: true }).click()
   await expect(page.getByRole('button', { name: '下载更新', exact: true })).toBeVisible()
   const commands = await page.evaluate(() => (window as any).__commands as string[])
@@ -169,7 +169,7 @@ test('download errors cannot proceed to installation, retry preserves the update
   await page.getByRole('dialog').getByRole('button', { name: '正在下载更新', exact: false }).click()
   await expect(page.getByRole('progressbar', { name: '更新下载进度' })).toBeVisible()
   await page.evaluate(() => (window as any).__releaseDownload())
-  await expect(page.getByRole('alert')).toContainText('测试签名校验失败')
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('测试签名校验失败')
   await expect(page.getByRole('button', { name: '安装并重启' })).toHaveCount(0)
   await page.getByRole('button', { name: '重试下载' }).click()
   await expect(page.getByRole('progressbar', { name: '更新下载进度' })).toBeVisible()
@@ -180,12 +180,13 @@ test('download errors cannot proceed to installation, retry preserves the update
 
 test('configuration backup failure blocks installation and install errors remain retryable', async ({ page }) => {
   await nativeFixture(page, 'backup')
+  const alert = page.getByRole('dialog').getByRole('alert')
   await page.getByRole('button', { name: '下载更新', exact: true }).click()
   await page.getByRole('button', { name: '安装并重启' }).click()
-  await expect(page.getByRole('alert')).toContainText('测试备份磁盘写入失败')
+  await expect(alert).toContainText('测试备份磁盘写入失败')
   expect(await page.evaluate(() => (window as any).__commands)).not.toContain('plugin:updater|install')
   await page.getByRole('button', { name: '安装并重启' }).click()
-  await expect(page.getByRole('alert')).toContainText('测试安装启动失败')
+  await expect(alert).toContainText('测试安装启动失败')
   const commands = await page.evaluate(() => (window as any).__commands as string[])
   expect(commands.lastIndexOf('backup_configuration')).toBeLessThan(commands.lastIndexOf('plugin:updater|install'))
   expect(commands.lastIndexOf('update_settings')).toBeLessThan(commands.lastIndexOf('backup_configuration'))
