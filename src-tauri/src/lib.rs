@@ -19,6 +19,8 @@ mod desktop;
 mod desktop;
 #[cfg(windows)]
 mod desktop_occlusion;
+#[cfg(windows)]
+mod displays;
 mod dsp;
 #[cfg(windows)]
 mod kugou_sync;
@@ -55,6 +57,10 @@ use std::{
     },
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+
+fn is_overlay(label: &str) -> bool {
+    label == "overlay" || label.starts_with("overlay:")
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,11 +133,18 @@ fn get_status(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<Runtime
 }
 
 #[tauri::command]
-fn debug_desktop_state(app: AppHandle) -> Result<serde_json::Value, String> {
+fn debug_desktop_state(
+    app: AppHandle,
+    window_label: Option<String>,
+) -> Result<serde_json::Value, String> {
     if !cfg!(debug_assertions) {
         return Err("此接口仅用于开发验证".into());
     }
-    desktop::diagnostics(&app.get_webview_window("overlay").ok_or("找不到效果窗口")?)
+    let label = window_label.as_deref().unwrap_or("overlay");
+    if !is_overlay(label) {
+        return Err("找不到效果窗口".into());
+    }
+    desktop::diagnostics(&app.get_webview_window(label).ok_or("找不到效果窗口")?)
 }
 
 #[tauri::command]
@@ -176,14 +189,49 @@ fn reset_settings_inner(app: &AppHandle, state: &AppState) -> Result<Settings, S
 
 fn apply_display(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     card_window::sync(app, settings)?;
-    let window = app
-        .get_webview_window("overlay")
-        .ok_or("找不到频谱窗口，请重启客户端")?;
-    if let Some(bounds) = settings.display_bounds().filter(|_| settings.enabled) {
-        desktop::attach(&window, &bounds)
-    } else {
-        desktop::hide(&window)
+    sync_overlays(
+        app,
+        settings
+            .display_bounds()
+            .filter(|_| settings.enabled)
+            .as_ref(),
+    )
+}
+
+fn sync_overlays(app: &AppHandle, bounds: Option<&settings::Bounds>) -> Result<(), String> {
+    #[cfg(windows)]
+    return desktop::sync(app, bounds);
+    #[cfg(not(windows))]
+    {
+        if let Some(bounds) = bounds {
+            desktop::attach(&overlay_window(app, "overlay")?, bounds)
+        } else if let Some(window) = app.get_webview_window("overlay") {
+            desktop::hide(&window)
+        } else {
+            Ok(())
+        }
     }
+}
+
+fn overlay_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
+    }
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == "overlay")
+        .ok_or("找不到效果窗口配置")?
+        .clone();
+    config.label = label.to_owned();
+    if label != "overlay" {
+        config.url = tauri::WebviewUrl::App("index.html?window=overlay&mirror=1".into());
+    }
+    tauri::WebviewWindowBuilder::from_config(app, &config)
+        .and_then(|builder| builder.build())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -360,32 +408,19 @@ fn start_desktop_recovery(app: AppHandle, state: Arc<AppState>) {
                 continue;
             }
             let settings = state.settings.lock().unwrap().clone();
-            let result = (|| {
-                card_window::sync(&app, &settings)?;
-                if !settings.enabled || settings.display_bounds().is_none() {
-                    return Ok(());
-                }
-                if app
+            #[cfg(windows)]
+            let result = apply_display(&app, &settings);
+            #[cfg(not(windows))]
+            let result = if settings.enabled
+                && settings.display_bounds().is_some()
+                && !app
                     .get_webview_window("overlay")
-                    .is_some_and(|w| desktop::is_attached(&w))
-                {
-                    return Ok(());
-                }
-                if app.get_webview_window("overlay").is_none() {
-                    let config = app
-                        .config()
-                        .app
-                        .windows
-                        .iter()
-                        .find(|c| c.label == "overlay")
-                        .ok_or("找不到效果窗口配置")?;
-                    tauri::WebviewWindowBuilder::from_config(&app, config)
-                        .map_err(|e| e.to_string())?
-                        .build()
-                        .map_err(|e| e.to_string())?;
-                }
+                    .is_some_and(|window| desktop::is_attached(&window))
+            {
                 apply_display(&app, &settings)
-            })();
+            } else {
+                Ok(())
+            };
             state.status.lock().unwrap().desktop_error = result.err();
         }
     });
@@ -609,8 +644,8 @@ pub fn run() {
                     });
                     return;
                 }
-                if window.label() == "overlay" {
-                    if let Some(overlay) = window.app_handle().get_webview_window("overlay") {
+                if is_overlay(window.label()) {
+                    if let Some(overlay) = window.app_handle().get_webview_window(window.label()) {
                         let _ = desktop::hide(&overlay);
                     }
                 } else {

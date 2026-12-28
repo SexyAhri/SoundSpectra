@@ -643,7 +643,7 @@ pub async fn get_current_lyrics(
     state: State<'_, Arc<AppState>>,
     refresh: bool,
 ) -> Result<LyricDocument, String> {
-    if !["settings", "overlay"].contains(&window.label()) {
+    if window.label() != "settings" && !crate::is_overlay(window.label()) {
         return Err("不支持的窗口".into());
     }
     let settings = state

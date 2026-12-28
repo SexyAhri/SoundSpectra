@@ -5,7 +5,9 @@
   "windows": [
     "settings",
     "overlay",
+    "overlay:*",
     "card-controls",
+    "card-controls:*",
     "rail-*",
     "music-player"
   ],

@@ -6,7 +6,7 @@ use std::{
     io::Read,
     ptr::{null, null_mut},
 };
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::WebviewWindow;
 use windows_sys::{
     core::GUID,
     Win32::{Foundation::RECT, System::Com::*},
@@ -162,12 +162,12 @@ fn read_background(result: &mut DesktopBackground, known: Option<&str>) -> Resul
             height: (virtual_rect.bottom - virtual_rect.top) as u32,
         };
         let selected = selected.ok_or_else(|| {
-            monitor_error.unwrap_or_else(|| "未找到主屏幕的壁纸，请刷新重试".into())
+            monitor_error.unwrap_or_else(|| "未找到当前显示器的壁纸，请刷新重试".into())
         })?;
         let mut path = ComString(null_mut());
         check(
             (table.get_wallpaper)(object, selected.0, &mut path.0),
-            "读取主屏幕壁纸",
+            "读取显示器壁纸",
         )?;
         let path = path.text()?;
         let mut position = 0;
@@ -244,19 +244,19 @@ fn read_background(result: &mut DesktopBackground, known: Option<&str>) -> Resul
 
 #[tauri::command]
 pub async fn get_desktop_background(
-    app: AppHandle,
     window: WebviewWindow,
     known_revision: Option<String>,
 ) -> Result<DesktopBackground, String> {
-    if !["settings", "overlay"].contains(&window.label()) {
+    if window.label() != "settings" && !crate::is_overlay(window.label()) {
         return Err("窗口无权读取桌面壁纸".into());
     }
-    let monitor = app
-        .get_webview_window("overlay")
-        .ok_or("找不到桌面效果窗口")?
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or("找不到主显示器")?;
+    let monitor = if window.label().starts_with("overlay:") {
+        window.current_monitor()
+    } else {
+        window.primary_monitor()
+    }
+    .map_err(|e| e.to_string())?
+    .ok_or("找不到显示器")?;
     let screen = ScreenRect {
         x: monitor.position().x,
         y: monitor.position().y,

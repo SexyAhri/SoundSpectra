@@ -1,6 +1,6 @@
-use crate::settings::Bounds;
+use crate::{displays, overlay_window, settings::Bounds};
 use std::ptr::null_mut;
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{SetLastError, HWND, LPARAM, POINT},
     UI::WindowsAndMessaging::*,
@@ -112,20 +112,65 @@ fn primary_geometry(
         .primary_monitor()
         .map_err(|e| e.to_string())?
         .ok_or("找不到主显示器")?;
-    let origin = monitor.position();
-    let size = monitor.size();
-    Ok((
-        origin.x + (bounds.x * size.width as f64).round() as i32,
-        origin.y + (bounds.y * size.height as f64).round() as i32,
-        (bounds.width * size.width as f64).round() as i32,
-        (bounds.height * size.height as f64).round() as i32,
+    Ok(displays::geometry(
+        monitor.position(),
+        monitor.size(),
+        bounds,
     ))
 }
 
-pub fn attach(window: &WebviewWindow, bounds: &Bounds) -> Result<(), String> {
-    let host = desktop_host(true)?;
+pub fn sync(app: &AppHandle, bounds: Option<&Bounds>) -> Result<(), String> {
+    let displays = displays::connected(app)?;
+    let mut result = Ok(());
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("overlay:")
+            && !displays
+                .iter()
+                .any(|display| label == format!("overlay{}", display.suffix))
+        {
+            window.destroy().map_err(|error| error.to_string())?;
+        } else if bounds.is_none() && crate::is_overlay(&label) {
+            hide(&window)?;
+        }
+    }
+    if let Some(bounds) = bounds {
+        for display in displays {
+            let label = format!("overlay{}", display.suffix);
+            let geometry =
+                displays::geometry(display.monitor.position(), display.monitor.size(), bounds);
+            let attach_display =
+                overlay_window(app, &label).and_then(|window| attach(&window, geometry));
+            if let Err(error) = attach_display {
+                result = Err(format!(
+                    "{}：{error}",
+                    display.monitor.name().map_or("显示器", String::as_str)
+                ));
+            }
+        }
+    }
+    result
+}
+
+fn attach(window: &WebviewWindow, geometry: (i32, i32, i32, i32)) -> Result<(), String> {
     let handle = hwnd(window)?;
-    let (x, y, width, height) = primary_geometry(window, bounds)?;
+    let (x, y, width, height) = geometry;
+    let host = match desktop_host(false) {
+        Ok(host) if attached_to(handle, &host) => {
+            let mut rect: windows_sys::Win32::Foundation::RECT = unsafe { std::mem::zeroed() };
+            if unsafe { GetWindowRect(handle, &mut rect) } != 0
+                && (
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                ) == geometry
+            {
+                return Ok(());
+            }
+            host
+        }
+        _ => desktop_host(true)?,
+    };
     unsafe {
         // Own the overlay styles here: Tao's high-level style setters rebuild
         // them from its original top-level window state and would undo WS_CHILD.
@@ -268,6 +313,10 @@ pub fn is_attached(window: &WebviewWindow) -> bool {
     let Ok(host) = desktop_host(false) else {
         return false;
     };
+    attached_to(handle, &host)
+}
+
+fn attached_to(handle: HWND, host: &DesktopHost) -> bool {
     unsafe {
         let extended = GetWindowLongPtrW(handle, GWL_EXSTYLE);
         GetParent(handle) == host.parent

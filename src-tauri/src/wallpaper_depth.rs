@@ -62,7 +62,7 @@ pub async fn load_depth_image(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Option<DepthImage>, String> {
-    if !["settings", "overlay"].contains(&window.label()) {
+    if window.label() != "settings" && !crate::is_overlay(window.label()) {
         return Err("窗口无权读取立体壁纸".into());
     }
     let path = app
@@ -85,15 +85,16 @@ pub async fn load_depth_image(
 
 #[tauri::command]
 pub fn desktop_pointer(app: AppHandle, window: WebviewWindow) -> Result<[f64; 2], String> {
-    if window.label() != "overlay" {
+    if !crate::is_overlay(window.label()) {
         return Err("只供桌面视差使用".into());
     }
-    let monitor = app
-        .get_webview_window("overlay")
-        .ok_or("桌面窗口未就绪")?
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or("主屏幕未就绪")?;
+    let monitor = if window.label() == "overlay" {
+        window.primary_monitor()
+    } else {
+        window.current_monitor()
+    }
+    .map_err(|e| e.to_string())?
+    .ok_or("显示器未就绪")?;
     let point = app.cursor_position().map_err(|e| e.to_string())?;
     Ok([
         ((point.x - monitor.position().x as f64) / monitor.size().width.max(1) as f64 * 2. - 1.)

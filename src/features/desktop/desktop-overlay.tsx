@@ -32,6 +32,8 @@ import {
   subscribeSettings,
 } from "../spectrum/bridge";
 
+const mirror = new URLSearchParams(window.location.search).get("mirror") === "1";
+
 export function DesktopOverlay() {
   const [settings, setSettings] = useState(defaults);
   const [editing, updateEditing] = useState(false);
@@ -103,7 +105,7 @@ export function DesktopOverlay() {
       }
       if (!disposed) timer = setTimeout(poll, 350);
     };
-    void poll();
+    if (!mirror) void poll();
     return () => {
       disposed = true;
       stop?.();

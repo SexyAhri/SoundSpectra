@@ -14,6 +14,10 @@ pub struct HitRect {
 
 // May lazily build a WebView2 window. Call only from a worker, never a
 // synchronous command or event-loop callback (including startup/recovery).
+pub fn is_controls(label: &str) -> bool {
+    label == "card-controls" || label.starts_with("card-controls:")
+}
+
 pub fn sync(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -28,7 +32,7 @@ pub fn sync(app: &AppHandle, settings: &Settings) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn card_hit_regions(window: WebviewWindow, regions: Vec<HitRect>) -> Result<(), String> {
-    if window.label() != "card-controls"
+    if !is_controls(window.label())
         || regions.len() > 4
         || regions.iter().any(|rect| {
             ![rect.x, rect.y, rect.width, rect.height]
@@ -88,6 +92,7 @@ pub fn debug_card_hit_test(
 #[cfg(windows)]
 mod native {
     use super::*;
+    use crate::displays;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
@@ -112,19 +117,45 @@ mod native {
         }
     }
     pub fn sync(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-        if !settings.enabled || !settings.desktop_card.enabled {
-            if let Some(window) = app.get_webview_window("card-controls") {
+        let enabled = settings.enabled && settings.desktop_card.enabled;
+        let displays = displays::connected(app)?;
+        for (label, window) in app.webview_windows() {
+            if label.starts_with("card-controls:")
+                && !displays
+                    .iter()
+                    .any(|display| label == format!("card-controls{}", display.suffix))
+            {
+                window.destroy().map_err(|error| error.to_string())?;
+            } else if !enabled && is_controls(&label) {
                 window.hide().map_err(|error| error.to_string())?;
             }
-            return Ok(());
         }
-        let existing = app.get_webview_window("card-controls");
+        if enabled {
+            for display in displays {
+                let label = format!("card-controls{}", display.suffix);
+                let geometry = displays::geometry(
+                    display.monitor.position(),
+                    display.monitor.size(),
+                    &settings.desktop_card.bounds,
+                );
+                sync_display(app, &label, geometry)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_display(
+        app: &AppHandle,
+        label: &str,
+        (x, y, width, height): (i32, i32, i32, i32),
+    ) -> Result<(), String> {
+        let existing = app.get_webview_window(label);
         let created = existing.is_none();
         let window = match existing {
             Some(window) => window,
             None => tauri::WebviewWindowBuilder::new(
                 app,
-                "card-controls",
+                label,
                 tauri::WebviewUrl::App("index.html?window=card-controls".into()),
             )
             .title("SoundSpectra 音乐控制")
@@ -139,17 +170,6 @@ mod native {
             .map_err(|error| error.to_string())?,
         };
         let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
-        let monitor = window
-            .primary_monitor()
-            .map_err(|error| error.to_string())?
-            .ok_or("找不到主显示器")?;
-        let bounds = &settings.desktop_card.bounds;
-        let size = monitor.size();
-        let origin = monitor.position();
-        let x = origin.x + (bounds.x * size.width as f64).round() as i32;
-        let y = origin.y + (bounds.y * size.height as f64).round() as i32;
-        let width = (bounds.width * size.width as f64).round().max(1.0) as i32;
-        let height = (bounds.height * size.height as f64).round().max(1.0) as i32;
         unsafe {
             let mut parent: HWND = null_mut();
             EnumWindows(Some(find_view), &mut parent as *mut HWND as LPARAM);
@@ -197,7 +217,7 @@ mod native {
             // Explorer may move its full-screen icon view above this child
             // without changing our parent or geometry. Restore sibling order
             // during recovery too; SW_SHOWNOACTIVATE alone preserves bad order.
-            if changing || created || !GetWindow(handle, GW_HWNDPREV).is_null() {
+            if changing || created || covered_by_sibling(handle, &current) {
                 let mut point = POINT { x, y };
                 MapWindowPoints(null_mut(), parent, &mut point, 1);
                 if SetWindowPos(
@@ -223,6 +243,22 @@ mod native {
             }
         }
         Ok(())
+    }
+
+    unsafe fn covered_by_sibling(handle: HWND, rect: &RECT) -> bool {
+        let mut sibling = GetWindow(handle, GW_HWNDPREV);
+        while !sibling.is_null() {
+            let mut bounds: RECT = std::mem::zeroed();
+            let mut overlap: RECT = std::mem::zeroed();
+            if IsWindowVisible(sibling) != 0
+                && GetWindowRect(sibling, &mut bounds) != 0
+                && IntersectRect(&mut overlap, rect, &bounds) != 0
+            {
+                return true;
+            }
+            sibling = GetWindow(sibling, GW_HWNDPREV);
+        }
+        false
     }
     pub fn regions(window: &WebviewWindow, regions: &[HitRect]) -> Result<(), String> {
         let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;

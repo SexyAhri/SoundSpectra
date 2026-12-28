@@ -238,7 +238,7 @@ pub fn get_now_playing(
     window: WebviewWindow,
     state: State<'_, Arc<AppState>>,
 ) -> Result<NowPlaying, String> {
-    if !["settings", "overlay", "card-controls"].contains(&window.label()) {
+    if !crate::card_controls::media_window(window.label()) {
         return Err("不支持的窗口".into());
     }
     if let Some(value) = crate::music::playback::snapshot(&state.music) {

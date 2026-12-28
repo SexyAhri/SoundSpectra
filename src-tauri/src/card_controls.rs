@@ -23,6 +23,10 @@ pub enum MediaAction {
     Pause,
 }
 
+pub(crate) fn media_window(label: &str) -> bool {
+    label == "settings" || crate::is_overlay(label) || crate::card_window::is_controls(label)
+}
+
 #[cfg(windows)]
 pub fn capabilities(
     session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession,
@@ -47,7 +51,7 @@ pub async fn control_card_media(
     track_id: String,
     session_id: String,
 ) -> Result<(), String> {
-    if !["settings", "overlay", "card-controls"].contains(&window.label()) {
+    if !media_window(window.label()) {
         return Err("不支持的窗口".into());
     }
     if session_id == "soundspectra-music" {
