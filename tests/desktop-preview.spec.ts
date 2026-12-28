@@ -160,14 +160,25 @@ test('desktop ratio and normalized effect bounds hold at short, narrow and expan
   for (const viewport of [{ width: 1280, height: 620 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport); await page.goto('/#scene')
     await expect(page.getByText('已保存到此浏览器')).toBeVisible()
-    const check = async () => {
-      const area = (await page.locator('.desktop-preview').boundingBox())!, effect = (await page.locator('.preview-spectrum').boundingBox())!
-      expect(area.width / area.height).toBeCloseTo(16 / 9, 2)
-      expect((effect.x - area.x) / area.width).toBeCloseTo(.12, 2)
-      expect((effect.y - area.y) / area.height).toBeCloseTo(.7, 2)
-      expect(effect.width / area.width).toBeCloseTo(.76, 2)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    }
+    const check = () => expect.poll(() => page.locator('.desktop-preview').evaluate(node => {
+      const region = node.querySelector('.preview-spectrum')
+      if (!region || node.getAttribute('data-ready') !== 'true') return null
+      const area = node.getBoundingClientRect()
+      const effect = region.getBoundingClientRect()
+      return {
+        ratio: area.width / area.height,
+        x: (effect.x - area.x) / area.width,
+        y: (effect.y - area.y) / area.height,
+        width: effect.width / area.width,
+        fitsViewport: document.documentElement.scrollWidth <= innerWidth,
+      }
+    })).toEqual({
+      ratio: expect.closeTo(16 / 9, 2),
+      x: expect.closeTo(.12, 2),
+      y: expect.closeTo(.7, 2),
+      width: expect.closeTo(.76, 2),
+      fitsViewport: true,
+    })
     await check()
     await page.screenshot({ path: `artifacts/wallpaper-preview-${viewport.width}.png`, fullPage: true })
     await page.getByRole('button', { name: '放大预览' }).click()
