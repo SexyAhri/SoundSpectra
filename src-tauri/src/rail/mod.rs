@@ -45,6 +45,8 @@ pub struct RailState {
     pub settings: Mutex<Result<RailSettings, String>>,
     operation: Mutex<()>,
     desktop_error: Mutex<Option<String>>,
+    #[cfg(windows)]
+    desktop_icons: Mutex<Vec<[i32; 4]>>,
     observed_missing: Mutex<Vec<String>>,
     popup_windows: popup_window::PopupWindows,
     shutting_down: AtomicBool,
@@ -59,6 +61,8 @@ impl RailState {
             settings: Mutex::new(read(app)),
             operation: Mutex::new(()),
             desktop_error: Mutex::new(recovery_error),
+            #[cfg(windows)]
+            desktop_icons: Mutex::new(Vec::new()),
             observed_missing: Mutex::new(Vec::new()),
             popup_windows: popup_window::PopupWindows::default(),
             shutting_down: AtomicBool::new(false),
@@ -347,7 +351,9 @@ pub async fn rail_get(
     window: WebviewWindow,
     state: State<'_, RailState>,
 ) -> Result<Snapshot, String> {
-    allowed(&window)?;
+    if !crate::is_overlay(window.label()) {
+        allowed(&window)?;
+    }
     Ok(snapshot(
         state.settings.lock().map_err(|e| e.to_string())?.clone()?,
         state
@@ -622,41 +628,54 @@ pub fn restore_desktop(app: &AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(windows)]
+fn window_targets<'a>(
+    settings: &'a RailSettings,
+    displays: &'a [crate::displays::Display],
+) -> impl Iterator<Item = (String, &'a RailGroup, &'a tauri::Monitor)> {
+    settings.groups.iter().flat_map(move |group| {
+        displays.iter().map(move |display| {
+            (
+                format!("{}{}", group.id, display.suffix),
+                group,
+                &display.monitor,
+            )
+        })
+    })
+}
+
+#[cfg(windows)]
 fn sync_windows(app: &AppHandle, settings: &RailSettings) -> Result<(), String> {
-    #[cfg(windows)]
     if let Some(window) = app.get_webview_window("settings") {
         native_drop::install(&window)?;
     }
+    let displays = crate::displays::connected(app)?;
+    let targets: Vec<_> = window_targets(settings, &displays).collect();
+    let has_target = |id: &str| targets.iter().any(|(target, _, _)| target == id);
     let state = app.state::<RailState>();
-    state.popup_windows.retain(settings);
+    state
+        .popup_windows
+        .retain(|id| settings.enabled && has_target(id));
     for (label, window) in app.webview_windows() {
         if let Some(id) = label.strip_prefix("rail-popup-") {
-            if !settings.enabled || !settings.groups.iter().any(|group| group.id == id) {
+            if !has_target(id) {
+                window.destroy().map_err(|e| e.to_string())?;
+            } else if !settings.enabled {
                 window.hide().map_err(|e| e.to_string())?;
             }
-            continue;
-        }
-        if label.starts_with("rail-")
-            && (!settings.enabled
-                || !settings
-                    .groups
-                    .iter()
-                    .any(|g| label == format!("rail-{}", g.id)))
-        {
-            #[cfg(windows)]
-            windows::hide(&window)?;
-            #[cfg(not(windows))]
-            window
-                .hide()
-                .map_err(|e| format!("隐藏桌面拾光绳失败：{e}"))?;
+        } else if let Some(id) = label.strip_prefix("rail-") {
+            if !has_target(id) {
+                window.destroy().map_err(|e| e.to_string())?;
+            } else if !settings.enabled {
+                windows::hide(&window)?;
+            }
         }
     }
     if !settings.enabled {
         return Ok(());
     }
-    #[cfg(windows)]
-    for group in &settings.groups {
-        let label = format!("rail-{}", group.id);
+    for (id, group, monitor) in targets {
+        let label = format!("rail-{id}");
         let window = match app.get_webview_window(&label) {
             Some(window) => window,
             None => tauri::WebviewWindowBuilder::new(
@@ -677,8 +696,13 @@ fn sync_windows(app: &AppHandle, settings: &RailSettings) -> Result<(), String> 
             .build()
             .map_err(|e| e.to_string())?,
         };
-        windows::attach(&window, group)?;
+        windows::attach(&window, group, monitor)?;
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn sync_windows(_app: &AppHandle, _settings: &RailSettings) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
@@ -690,26 +714,26 @@ pub async fn debug_rail_drop_state(app: AppHandle) -> Result<Vec<serde_json::Val
     let handle = app.clone();
     app.run_on_main_thread(move || {
         #[cfg(windows)]
-        let result: Result<Vec<_>, _> = handle
-            .webview_windows()
-            .into_iter()
-            .filter(|(label, _)| label == "settings" || label.starts_with("rail-"))
-            .map(|(_, window)| {
-                let mut result = native_drop::diagnostics(&window)?;
-                if let Ok(settings) = handle.state::<RailState>().settings.lock() {
-                    if let Ok(settings) = settings.as_ref() {
-                        if let Some(group) = settings
-                            .groups
-                            .iter()
-                            .find(|group| window.label() == format!("rail-{}", group.id))
-                        {
-                            result["layoutHealthy"] = windows::attached(&window, group).into();
-                        }
+        let result: Result<Vec<_>, String> = (|| {
+            let displays = crate::displays::connected(&handle)?;
+            let state = handle.state::<RailState>();
+            let settings = state.settings.lock().map_err(|e| e.to_string())?.clone()?;
+            let targets: Vec<_> = window_targets(&settings, &displays).collect();
+            handle
+                .webview_windows()
+                .into_iter()
+                .filter(|(label, _)| label == "settings" || label.starts_with("rail-"))
+                .map(|(_, window)| {
+                    let mut result = native_drop::diagnostics(&window)?;
+                    if let Some((_, group, monitor)) = targets.iter().find(|(id, _, _)| {
+                        window.label().strip_prefix("rail-") == Some(id.as_str())
+                    }) {
+                        result["layoutHealthy"] = windows::attached(&window, group, monitor).into();
                     }
-                }
-                Ok(result)
-            })
-            .collect();
+                    Ok(result)
+                })
+                .collect()
+        })();
         #[cfg(not(windows))]
         let result: Result<Vec<serde_json::Value>, String> = {
             let _ = handle;
@@ -803,6 +827,19 @@ pub fn start(app: AppHandle) {
             if state.shutting_down.load(Ordering::Acquire) {
                 break;
             }
+            #[cfg(windows)]
+            let icons_changed = refresh_desktop_icons(&state);
+            #[cfg(windows)]
+            if icons_changed {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    for (label, window) in handle.webview_windows() {
+                        if label.starts_with("rail-") && !label.starts_with("rail-popup-") {
+                            let _ = windows::refresh_icon_cutouts(&window);
+                        }
+                    }
+                });
+            }
             let Ok(_operation) = state.operation.try_lock() else {
                 continue;
             };
@@ -818,9 +855,18 @@ pub fn start(app: AppHandle) {
             #[cfg(windows)]
             let healthy = !settings.enabled
                 || (!resumed
-                    && settings.groups.iter().all(|g| {
-                        app.get_webview_window(&format!("rail-{}", g.id))
-                            .is_some_and(|w| windows::attached(&w, g))
+                    && crate::displays::connected(&app).is_ok_and(|displays| {
+                        let targets: Vec<_> = window_targets(&settings, &displays).collect();
+                        let windows = app.webview_windows();
+                        targets.iter().all(|(id, group, monitor)| {
+                            windows
+                                .get(&format!("rail-{id}"))
+                                .is_some_and(|window| windows::attached(window, group, monitor))
+                        }) && windows
+                            .keys()
+                            .filter_map(|label| label.strip_prefix("rail-"))
+                            .filter(|id| !id.starts_with("popup-"))
+                            .all(|id| targets.iter().any(|(target, _, _)| target == id))
                     }));
             #[cfg(windows)]
             {
@@ -874,6 +920,28 @@ pub fn start(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(windows)]
+fn refresh_desktop_icons(state: &RailState) -> bool {
+    if !state
+        .settings
+        .lock()
+        .is_ok_and(|settings| settings.as_ref().is_ok_and(|settings| settings.enabled))
+    {
+        return false;
+    }
+    let Some(icons) = windows::desktop_icon_bounds() else {
+        return false;
+    };
+    let Ok(mut previous) = state.desktop_icons.lock() else {
+        return false;
+    };
+    if *previous == icons {
+        return false;
+    }
+    *previous = icons;
+    true
 }
 
 #[cfg(test)]

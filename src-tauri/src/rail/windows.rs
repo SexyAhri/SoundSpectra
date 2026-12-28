@@ -5,7 +5,7 @@ use std::{
     path::Path,
     ptr::{null, null_mut},
 };
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT},
     Graphics::Gdi::*,
@@ -18,6 +18,7 @@ fn wide(value: &str) -> Vec<u16> {
 const VISIBILITY_SUBCLASS: usize = 0x53535256;
 const REPAINT: windows_core::PCWSTR = windows_core::w!("SoundSpectra.RailRepaint");
 const BROWSER: windows_core::PCWSTR = windows_core::w!("SoundSpectra.RailBrowser");
+const RAIL_REGION: windows_core::PCWSTR = windows_core::w!("SoundSpectra.RailRegion");
 
 unsafe extern "system" fn observe_visibility(
     hwnd: HWND,
@@ -34,6 +35,10 @@ unsafe extern "system" fn observe_visibility(
     } else if message == WM_NCDESTROY {
         RemovePropW(hwnd, REPAINT.as_ptr());
         RemovePropW(hwnd, BROWSER.as_ptr());
+        let region = RemovePropW(hwnd, RAIL_REGION.as_ptr());
+        if !region.is_null() {
+            DeleteObject(region);
+        }
         RemoveWindowSubclass(hwnd, Some(observe_visibility), VISIBILITY_SUBCLASS);
     }
     DefSubclassProc(hwnd, message, wp, lp)
@@ -49,7 +54,7 @@ unsafe fn needs_repaint(handle: HWND) -> bool {
 }
 
 unsafe fn above_desktop_icons(handle: HWND, parent: HWND) -> bool {
-    let icons = FindWindowExW(parent, null_mut(), wide("SysListView32").as_ptr(), null());
+    let icons = icon_list(parent);
     if icons.is_null() {
         return true;
     }
@@ -63,6 +68,65 @@ unsafe fn above_desktop_icons(handle: HWND, parent: HWND) -> bool {
         sibling = GetWindow(sibling, GW_HWNDPREV);
     }
     true
+}
+
+unsafe fn icon_list(parent: HWND) -> HWND {
+    FindWindowExW(parent, null_mut(), wide("SysListView32").as_ptr(), null())
+}
+
+pub(super) fn desktop_icon_bounds() -> Option<Vec<[i32; 4]>> {
+    use windows::Win32::{
+        Foundation::HWND as ComHwnd,
+        System::{
+            Com::{CoInitializeEx, COINIT_APARTMENTTHREADED},
+            Variant::VARIANT,
+        },
+        UI::Accessibility::{AccessibleObjectFromWindow, IAccessible},
+    };
+    use windows_core::Interface;
+    use windows_sys::Win32::UI::Controls::{STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN};
+
+    unsafe {
+        let list = icon_list(host().ok()?);
+        if list.is_null() || IsWindowVisible(list) == 0 {
+            return Some(Vec::new());
+        }
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apartment = IconApartment(true);
+        let mut object = null_mut();
+        AccessibleObjectFromWindow(
+            ComHwnd(list),
+            OBJID_CLIENT as u32,
+            &IAccessible::IID,
+            &mut object,
+        )
+        .ok()?;
+        let accessible = IAccessible::from_raw(object);
+        let count = accessible.accChildCount().ok()?;
+        let mut bounds = Vec::new();
+        for id in 1..=count {
+            let item = VARIANT::from(id);
+            let (mut x, mut y, mut width, mut height) = (0, 0, 0, 0);
+            if accessible
+                .accLocation(&mut x, &mut y, &mut width, &mut height, &item)
+                .is_err()
+                || width <= 0
+                || height <= 0
+            {
+                continue;
+            }
+            let state = accessible
+                .get_accState(&item)
+                .ok()
+                .and_then(|value| u32::try_from(&value).ok())
+                .unwrap_or_default();
+            if state & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN) == 0 {
+                bounds.push([x, y, x + width, y + height]);
+            }
+        }
+        bounds.sort_unstable();
+        Some(bounds)
+    }
 }
 
 unsafe fn child_styles_healthy(handle: HWND) -> bool {
@@ -187,6 +251,24 @@ fn restore_browser(window: &WebviewWindow) -> Result<(), String> {
 mod transition_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn desktop_icons_get_the_overlap_and_moving_them_restores_the_rail() {
+        unsafe {
+            let base = OwnedRegion::rectangle([0, 20, 400, 150]).unwrap();
+            let origin = POINT { x: -400, y: 40 };
+            let first =
+                clip_around_icons(base.0, origin, &[[-400, 45, -325, 98], [0, 60, 75, 113]])
+                    .unwrap();
+            assert_eq!(PtInRegion(first.0, 30, 25), 0);
+            assert_ne!(PtInRegion(first.0, 30, 65), 0);
+            assert_ne!(PtInRegion(first.0, 125, 25), 0);
+            let moved = clip_around_icons(base.0, origin, &[[-275, 45, -200, 98]]).unwrap();
+            assert_ne!(PtInRegion(moved.0, 30, 25), 0);
+            assert_eq!(PtInRegion(moved.0, 125, 25), 0);
+        }
+    }
+
     thread_local! {
         static HIDES: Cell<u32> = const { Cell::new(0) };
         static ACTIVATIONS: Cell<u32> = const { Cell::new(0) };
@@ -462,12 +544,12 @@ fn host() -> Result<HWND, String> {
         }
     }
 }
-pub fn attached(window: &WebviewWindow, group: &RailGroup) -> bool {
+pub fn attached(window: &WebviewWindow, group: &RailGroup, monitor: &tauri::Monitor) -> bool {
     unsafe {
-        match (window.hwnd(), host(), bounds(window, group)) {
-            (Ok(hwnd), Ok(host), Ok(bounds)) => {
+        match (window.hwnd(), host()) {
+            (Ok(hwnd), Ok(host)) => {
                 let handle = hwnd.0 as HWND;
-                layout_healthy(handle, host, &bounds)
+                layout_healthy(handle, host, &bounds(monitor, group))
             }
             _ => false,
         }
@@ -491,7 +573,11 @@ impl Bounds {
             ) == (self.x, self.y, self.width, self.height)
     }
 }
-pub fn attach(window: &WebviewWindow, group: &RailGroup) -> Result<(), String> {
+pub fn attach(
+    window: &WebviewWindow,
+    group: &RailGroup,
+    monitor: &tauri::Monitor,
+) -> Result<(), String> {
     super::native_drop::install(window)?;
     super::popup_focus::install(window)?;
     // Menus have a companion window. The rail always remains a non-activating
@@ -503,7 +589,7 @@ pub fn attach(window: &WebviewWindow, group: &RailGroup) -> Result<(), String> {
         y,
         width,
         height,
-    } = bounds(window, group)?;
+    } = bounds(monitor, group);
     unsafe {
         if SetWindowSubclass(handle, Some(observe_visibility), VISIBILITY_SUBCLASS, 0) == 0 {
             return Err("无法监听拾光绳显示恢复".into());
@@ -512,6 +598,7 @@ pub fn attach(window: &WebviewWindow, group: &RailGroup) -> Result<(), String> {
             || needs_repaint(handle)
             || !above_desktop_icons(handle, parent);
         position_window(handle, parent, x, y, width, height)?;
+        refresh_icon_cutouts(window)?;
         if repaint {
             SetPropW(handle, REPAINT.as_ptr(), 1usize as _);
             restore_browser(window)?;
@@ -519,11 +606,7 @@ pub fn attach(window: &WebviewWindow, group: &RailGroup) -> Result<(), String> {
     }
     Ok(())
 }
-fn bounds(window: &WebviewWindow, group: &RailGroup) -> Result<Bounds, String> {
-    let monitor = window
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or("找不到主屏幕")?;
+fn bounds(monitor: &tauri::Monitor, group: &RailGroup) -> Bounds {
     let screen = monitor.size();
     let origin = monitor.position();
     let width = (screen.width as f64 * group.width).round() as i32;
@@ -537,12 +620,12 @@ fn bounds(window: &WebviewWindow, group: &RailGroup) -> Result<Bounds, String> {
         .min(screen.height as f64 * (1.0 - group.y)) as i32;
     let x = origin.x + (screen.width as f64 * group.x).round() as i32;
     let y = origin.y + (screen.height as f64 * group.y).round() as i32;
-    Ok(Bounds {
+    Bounds {
         x,
         y,
         width,
         height,
-    })
+    }
 }
 
 unsafe fn position_window(
@@ -643,43 +726,117 @@ unsafe fn position_window(
     }
     Ok(())
 }
-pub fn hit_regions(window: &WebviewWindow, regions: &[super::HitRect]) -> Result<(), String> {
-    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
-    unsafe {
-        let combined = CreateRectRgn(0, 0, 0, 0);
-        if combined.is_null() {
-            return Err(std::io::Error::last_os_error().to_string());
+struct OwnedRegion(HRGN);
+
+impl OwnedRegion {
+    fn rectangle([left, top, right, bottom]: [i32; 4]) -> Result<Self, String> {
+        let handle = unsafe { CreateRectRgn(left, top, right, bottom) };
+        if handle.is_null() {
+            return Err("无法创建挂件点击区域".into());
         }
-        for r in regions {
-            let part = CreateRectRgn(
-                r.x.floor() as i32,
-                r.y.floor() as i32,
-                (r.x + r.width).ceil() as i32,
-                (r.y + r.height).ceil() as i32,
-            );
-            if part.is_null() {
-                DeleteObject(combined);
-                return Err("无法创建挂件点击区域".into());
-            }
-            CombineRgn(combined, combined, part, RGN_OR);
-            DeleteObject(part);
-        }
-        let previous = CreateRectRgn(0, 0, 0, 0);
-        if !previous.is_null() {
-            let unchanged =
-                GetWindowRgn(handle, previous) != 0 && EqualRgn(previous, combined) != 0;
-            DeleteObject(previous);
-            if unchanged {
-                DeleteObject(combined);
-                return Ok(());
-            }
-        }
-        if SetWindowRgn(handle, combined, 1) == 0 {
-            DeleteObject(combined);
-            return Err(std::io::Error::last_os_error().to_string());
+        Ok(Self(handle))
+    }
+
+    fn release(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for OwnedRegion {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.0);
         }
     }
+}
+
+unsafe fn set_hit_region(handle: HWND, region: OwnedRegion) -> Result<(), String> {
+    if let Ok(previous) = OwnedRegion::rectangle([0; 4]) {
+        if GetWindowRgn(handle, previous.0) != 0 && EqualRgn(previous.0, region.0) != 0 {
+            return Ok(());
+        }
+    }
+    if SetWindowRgn(handle, region.0, 1) == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    region.release();
     Ok(())
+}
+
+unsafe fn clip_around_icons(
+    base: HRGN,
+    origin: POINT,
+    icons: &[[i32; 4]],
+) -> Result<OwnedRegion, String> {
+    let clipped = OwnedRegion::rectangle([0; 4])?;
+    CombineRgn(clipped.0, base, null_mut(), RGN_COPY);
+    for &[left, top, right, bottom] in icons {
+        let bounds = RECT {
+            left: left - origin.x,
+            top: top - origin.y,
+            right: right - origin.x,
+            bottom: bottom - origin.y,
+        };
+        if RectInRegion(clipped.0, &bounds) != 0 {
+            let icon =
+                OwnedRegion::rectangle([bounds.left, bounds.top, bounds.right, bounds.bottom])?;
+            CombineRgn(clipped.0, clipped.0, icon.0, RGN_DIFF);
+        }
+    }
+    Ok(clipped)
+}
+
+pub(super) fn refresh_icon_cutouts(window: &WebviewWindow) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    unsafe {
+        let base = GetPropW(handle, RAIL_REGION.as_ptr());
+        if base.is_null() {
+            return Ok(());
+        }
+        let mut bounds: RECT = zeroed();
+        if GetWindowRect(handle, &mut bounds) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let state = window.state::<super::RailState>();
+        let icons = state
+            .desktop_icons
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let origin = POINT {
+            x: bounds.left,
+            y: bounds.top,
+        };
+        set_hit_region(handle, clip_around_icons(base, origin, &icons)?)
+    }
+}
+
+pub fn hit_regions(window: &WebviewWindow, regions: &[super::HitRect]) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    let combined = OwnedRegion::rectangle([0; 4])?;
+    unsafe {
+        for rect in regions {
+            let part = OwnedRegion::rectangle([
+                rect.x.floor() as i32,
+                rect.y.floor() as i32,
+                (rect.x + rect.width).ceil() as i32,
+                (rect.y + rect.height).ceil() as i32,
+            ])?;
+            CombineRgn(combined.0, combined.0, part.0, RGN_OR);
+        }
+        if window.label().starts_with("rail-popup-") {
+            return set_hit_region(handle, combined);
+        }
+        // Retain the original paint region to restore gaps when Explorer moves an icon.
+        let previous = GetPropW(handle, RAIL_REGION.as_ptr());
+        if SetPropW(handle, RAIL_REGION.as_ptr(), combined.0) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        combined.release();
+        if !previous.is_null() {
+            DeleteObject(previous);
+        }
+    }
+    refresh_icon_cutouts(window)
 }
 pub fn pick(window: &WebviewWindow, folder: bool) -> Result<Vec<String>, String> {
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;

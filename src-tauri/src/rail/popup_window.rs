@@ -44,9 +44,10 @@ impl PopupWindows {
             .try_lock()
             .is_ok_and(|entries| entries.contains_key(id))
     }
-    pub fn retain(&self, settings: &super::RailSettings) {
+    #[cfg(windows)]
+    pub fn retain(&self, active: impl Fn(&str) -> bool) {
         if let Ok(mut entries) = self.0.lock() {
-            entries.retain(|id, _| settings.enabled && settings.groups.iter().any(|g| &g.id == id));
+            entries.retain(|id, _| active(id));
         }
     }
 }
@@ -56,6 +57,9 @@ fn host_id(window: &WebviewWindow) -> Result<String, String> {
         .strip_prefix("rail-popup-")
         .map(str::to_owned)
         .ok_or("仅供挂件面板使用".into())
+}
+fn group_id(source: &str) -> &str {
+    source.split_once(':').map_or(source, |(group, _)| group)
 }
 fn validate(request: &Request, group: &RailGroup) -> Result<(), String> {
     if request.token.is_empty()
@@ -116,10 +120,11 @@ pub async fn rail_popup(
         }
         let request = request.ok_or("缺少挂件面板参数")?;
         let settings = state.settings.lock().map_err(|e| e.to_string())?.clone()?;
+        let group_id = group_id(&id);
         let group = settings
             .groups
             .iter()
-            .find(|g| g.id == id && settings.enabled)
+            .find(|g| g.id == group_id && settings.enabled)
             .ok_or("找不到已启用的拾光绳")?;
         validate(&request, group)?;
         state
@@ -142,7 +147,7 @@ pub async fn rail_popup(
                         app,
                         &label,
                         tauri::WebviewUrl::App(
-                            format!("index.html?window=rail-popup&group={id}").into(),
+                            format!("index.html?window=rail-popup&group={group_id}").into(),
                         ),
                     )
                     .title(format!("SoundSpectra · {}", group.name))
@@ -283,7 +288,7 @@ pub fn rail_popup_select(window: WebviewWindow, item_id: String) -> Result<(), S
     let group = settings
         .groups
         .iter()
-        .find(|group| group.id == id)
+        .find(|group| group.id == group_id(&id))
         .ok_or("找不到拾光绳")?;
     if !group.items.iter().any(|item| item.id == item_id) {
         return Err("挂件已移除".into());
