@@ -913,6 +913,31 @@
 }
 
 @media (max-width: 480px) {
+  .studio-shell .topbar:has(.window-controls) {
+    padding-inline: 8px 0;
+    gap: 0;
+  }
+
+  .studio-shell .topbar:has(.window-controls) .workspace-title {
+    flex: 0 0 0;
+    overflow: hidden;
+  }
+
+  .studio-shell .topbar:has(.window-controls) .topbar-actions {
+    flex: 1;
+    justify-content: space-between;
+  }
+
+  .studio-shell .window-controls button {
+    width: 34px;
+  }
+
+  .studio-shell .topbar:has(.window-controls) .save-status {
+    min-width: 4.5em;
+    gap: 4px;
+    line-height: 1.35;
+  }
+
   .studio-shell .workspace-footer {
     grid-template-columns: minmax(0, 1fr);
   }
