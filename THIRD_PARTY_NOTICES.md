@@ -8,6 +8,8 @@ SoundSpectra itself is Copyright (C) 2026 SexyAhri, licensed under GPL-3.0-only 
 
 Frontend runtime license texts from the installed, locked npm packages are collected in `licenses/frontend.txt`. Tauri's MIT notice is in `licenses/tauri-MIT.txt`; its alternative Apache-2.0 terms and the Apache-2.0 terms for `lyrics-crypto` are in `licenses/Apache-2.0.txt`. These files do not change any dependency's license choice.
 
+TauriDesktopKit provides single-instance startup (MIT, Copyright (c) 2026 SexyAhri). Its notice is in `licenses/tauri-desktop-kit-MIT.txt`.
+
 The folded-curtain lyric renderer and its isolated experiment use Anime.js 4.5.0 (MIT), Copyright (c) 2025 Julian Garnier. Its complete notice is in `licenses/animejs-MIT.txt`.
 
 Saved scene thumbnails use html-to-image 1.11.13 (MIT), Copyright (c) 2017-2025 W.Y. Its complete notice is in `licenses/html-to-image-MIT.txt`.

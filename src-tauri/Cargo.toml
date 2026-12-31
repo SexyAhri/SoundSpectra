@@ -19,7 +19,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri = { version = "2.13", features = ["tray-icon", "macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
@@ -37,7 +37,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 rustfft = "6"
 tauri-plugin-updater = "2"
-tauri-plugin-single-instance = "2"
+tauri-desktop-kit = { version = "2", git = "https://github.com/SexyAhri/TauriDesktopKit.git", tag = "v2.0.2", features = ["single-instance"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-opener = "2"
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }

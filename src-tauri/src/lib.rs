@@ -431,7 +431,7 @@ pub fn run() {
     if rail::attribute_helper::entry() {
         return;
     }
-    let app = tauri::Builder::default()
+    let app = tauri_desktop_kit::instance::builder(|app, _, _| show_settings(app))
         .register_asynchronous_uri_scheme_protocol("music", |context, request, responder| {
             if context.webview_label() != "music-player" {
                 responder.respond(
@@ -449,9 +449,6 @@ pub fn run() {
                 .clone();
             responder.respond(music::playback::resource(&state.music, request));
         })
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_settings(app)
-        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(
