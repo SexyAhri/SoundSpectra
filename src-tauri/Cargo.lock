@@ -950,6 +950,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskisland-overlay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "windows",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4146,6 +4155,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "cbc",
+ "deskisland-overlay",
  "ebur128",
  "getrandom 0.2.17",
  "lyrics-crypto",

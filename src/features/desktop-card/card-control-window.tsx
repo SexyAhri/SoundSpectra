@@ -6,6 +6,7 @@ import { useNowPlaying } from "./use-now-playing";
 import { useCoverColors } from "./use-cover-colors";
 import { defaults } from "../spectrum/model";
 import { MusicCard } from "./music-card";
+import { showsDesktopCard } from "./display-mode";
 
 export function CardControlWindow() {
   const [settings, setSettings] = useState<SpectrumSettings | null>(null);
@@ -13,16 +14,13 @@ export function CardControlWindow() {
   const bands = useRef(new Float32Array(96));
   const receivedAt = useRef(0);
   const lastRegions = useRef("");
-  const regionsEnabled = !!settings?.enabled && !!settings.desktopCard.enabled;
+  const regionsEnabled = !!settings?.enabled && showsDesktopCard(settings.desktopCard);
   const variant = settings?.desktopCard.variant;
-  const info = useNowPlaying(
-    !!settings?.enabled && !!settings.desktopCard.enabled,
-    true,
-  );
+  const info = useNowPlaying(regionsEnabled, true);
   const colors = useCoverColors(
     settings ?? defaults,
     info,
-    !!settings?.enabled,
+    regionsEnabled,
   );
   useEffect(() => {
     let disposed = false,
@@ -49,7 +47,22 @@ export function CardControlWindow() {
     };
   }, []);
   useLayoutEffect(() => {
-    if (!settings || !root.current) return;
+    if (!settings) return;
+    const publish = (regions: { x: number; y: number; width: number; height: number }[]) => {
+      const signature = JSON.stringify(regions);
+      if (signature === lastRegions.current) return;
+      lastRegions.current = signature;
+      void invoke("card_hit_regions", { regions }).catch((error) => {
+        if (lastRegions.current === signature) lastRegions.current = "";
+        console.error(error);
+      });
+    };
+    if (!regionsEnabled) {
+      // A hidden controls window may no longer receive animation frames.
+      publish([]);
+      return;
+    }
+    const container = root.current!;
     let disposed = false;
     let frame = 0;
     const update = () => {
@@ -57,40 +70,22 @@ export function CardControlWindow() {
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (disposed) return;
-        const regions =
-          regionsEnabled
-            ? Array.from(
-                root.current!.querySelectorAll(
-                  ".mc-control, .mc-control-feedback:not(:empty)",
-                ),
-              )
-                .map((node) => {
-                  const rect = node.getBoundingClientRect();
-                  return {
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                  };
-                })
-                .filter((rect) => rect.width > 0 && rect.height > 0)
-            : [];
-        const signature = JSON.stringify(regions);
-        if (signature === lastRegions.current) return;
-        lastRegions.current = signature;
-        void invoke("card_hit_regions", { regions }).catch((error) => {
-          if (lastRegions.current === signature) lastRegions.current = "";
-          console.error(error);
-        });
+        const regions = Array.from(
+          container.querySelectorAll(".mc-control, .mc-control-feedback:not(:empty)"),
+        ).map((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { x, y, width, height };
+        }).filter((rect) => rect.width > 0 && rect.height > 0);
+        publish(regions);
       });
     };
     const observer = new ResizeObserver(update);
-    observer.observe(root.current);
+    observer.observe(container);
     // The native window keeps the same size when font metrics or text layout
     // move the buttons. Observe the content that owns their placement too.
-    root.current.querySelectorAll(".mc-copy, .mc-title, .mc-artist, .mc-footer, .mc-control").forEach(node => observer.observe(node));
+    container.querySelectorAll(".mc-copy, .mc-title, .mc-artist, .mc-footer, .mc-control").forEach(node => observer.observe(node));
     const messages = new MutationObserver(update);
-    messages.observe(root.current, {
+    messages.observe(container, {
       childList: true,
       characterData: true,
       subtree: true,
@@ -106,7 +101,7 @@ export function CardControlWindow() {
       document.fonts.removeEventListener("loadingdone", update);
     };
   }, [settings !== null, regionsEnabled, variant]);
-  if (!settings) return null;
+  if (!settings || !regionsEnabled) return null;
   return (
     <div
       ref={root}

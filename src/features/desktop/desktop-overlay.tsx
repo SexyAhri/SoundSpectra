@@ -5,6 +5,7 @@ import { SpectrumCanvas } from "../spectrum/spectrum-canvas";
 import { useSpectrum } from "../spectrum/use-spectrum";
 import { defaults } from "../spectrum/model";
 import { CardLayer } from "../desktop-card/card-layer";
+import { showsDesktopCard } from "../desktop-card/display-mode";
 import { useNowPlaying } from "../desktop-card/use-now-playing";
 import { useCoverColors } from "../desktop-card/use-cover-colors";
 import { DesktopWallpaper } from "../wallpaper-depth/wallpaper-surface";
@@ -195,7 +196,7 @@ export function DesktopOverlay() {
                 </div>
               );
             })}
-          {outputEnabled && settings.desktopCard.enabled && (
+          {outputEnabled && showsDesktopCard(settings.desktopCard) && (
             <CardLayer
               zIndex={layerIndex(settings, "card")}
               settings={settings.desktopCard}

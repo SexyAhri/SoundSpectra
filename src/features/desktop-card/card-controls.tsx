@@ -6,18 +6,59 @@ import { defaultDesktopCard, type SpectrumSettings } from "../spectrum/model";
 import { CardColorControls } from "./card-color-controls";
 import { StylePicker } from "@/components/ui/style-picker";
 import { CardStylePreview } from "./card-style-preview";
+import { supportsIsland, usesIsland } from "./display-mode";
+import { IslandInspector } from "./island-preview";
 
-export function CardControls({
-  settings,
-  info,
-  update,
-  disabled,
-}: {
+interface CardControlsProps {
+  demo?: boolean;
   settings: SpectrumSettings;
   info?: NowPlaying;
   update: (patch: Partial<SpectrumSettings>) => void;
   disabled: boolean;
-}) {
+}
+
+export function CardControls(props: CardControlsProps) {
+  const { settings, info, update, disabled } = props;
+  const card = settings.desktopCard;
+  const island = usesIsland(card);
+  const selectMode = (selected: boolean) => {
+    if (selected === island) return;
+    const next = { ...card };
+    if (selected) next.displayMode = "island";
+    else delete next.displayMode;
+    update({ desktopCard: next });
+  };
+  return (
+    <div className="inspector-content card-controls">
+      <SettingToggle
+        className="module-enable"
+        label="显示音乐卡片"
+        accessibleLabel="显示桌面音乐卡片"
+        disabled={disabled}
+        checked={card.enabled}
+        onChange={(enabled) => update({ desktopCard: { ...card, enabled } })}
+      />
+      {supportsIsland && (
+        <div className="card-display-mode" role="group" aria-label="显示模式">
+          <span>显示模式</span>
+          <div className="card-color-mode">
+            <Button variant="ghost" size="sm" aria-pressed={!island}
+              disabled={disabled} onClick={() => selectMode(false)}>桌面卡片</Button>
+            <Button variant="ghost" size="sm" aria-pressed={island}
+              disabled={disabled} onClick={() => selectMode(true)}>灵动岛</Button>
+          </div>
+        </div>
+      )}
+      {island ? (
+        <IslandInspector info={info} enabled={card.enabled} disabled={disabled} demo={!!props.demo} />
+      ) : (
+        <DesktopCardOptions {...props} />
+      )}
+    </div>
+  );
+}
+
+function DesktopCardOptions({ settings, info, update, disabled }: CardControlsProps) {
   const card = settings.desktopCard;
   const previewRatio =
     (card.bounds.width *
@@ -35,15 +76,7 @@ export function CardControls({
     update({ desktopCard: { ...card, bounds: b } });
   };
   return (
-    <div className="inspector-content card-controls">
-      <SettingToggle
-        className="module-enable"
-        label="显示音乐卡片"
-        accessibleLabel="显示桌面音乐卡片"
-        disabled={disabled}
-        checked={card.enabled}
-        onChange={(enabled) => update({ desktopCard: { ...card, enabled } })}
-      />
+    <>
       <StylePicker
         label="卡片样式"
         renderCandidate={(variant) => (
@@ -83,6 +116,7 @@ export function CardControls({
             update({
               desktopCard: {
                 ...defaultDesktopCard,
+                ...(card.displayMode && { displayMode: card.displayMode }),
                 enabled: card.enabled,
                 bounds: card.bounds,
               },
@@ -170,6 +204,6 @@ export function CardControls({
           </Button>
         </details>
       </section>
-    </div>
+    </>
   );
 }

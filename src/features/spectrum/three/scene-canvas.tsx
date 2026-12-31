@@ -19,6 +19,7 @@ import {
 import { demoFeatures } from "../audio-feature-timeline";
 import { useSceneFocus } from "../scene-focus";
 import { displayBounds, regionStyle } from "../regions";
+import { showsDesktopCard } from "../../desktop-card/display-mode";
 import {
   previewResizePending,
   settlePreviewResize,
@@ -66,7 +67,7 @@ export function ThreeSceneCanvas({
             visible: region.visible,
             bounds: region.bounds,
           })),
-          card: settings.desktopCard.enabled,
+          card: showsDesktopCard(settings.desktopCard),
           lyrics: settings.lyrics.enabled,
           wallpaper: settings.wallpaperDepth.enabled,
           displayBounds: displayBounds(settings),

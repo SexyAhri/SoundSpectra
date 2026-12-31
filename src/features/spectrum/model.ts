@@ -52,6 +52,7 @@ export interface SceneBounds {
 }
 export interface DesktopCardSettings {
   enabled: boolean;
+  displayMode?: "desktop" | "island";
   variant: "record" | "compact" | "afternoon" | "floating";
   bounds: SceneBounds;
   accentColor?: string;
@@ -403,6 +404,7 @@ export function normalizeDesktopCard(value: unknown): DesktopCardSettings {
       : {};
   return {
     enabled: source.enabled === true,
+    ...(source.displayMode === "island" ? { displayMode: "island" } : {}),
     variant:
       source.variant === "floating"
         ? "floating"

@@ -210,6 +210,7 @@ pub fn start(app: tauri::AppHandle, state: Arc<AppState>) {
     std::thread::spawn(move || {
         let mut gates: HashMap<String, (usize, OcclusionGate)> = HashMap::new();
         while !state.shutdown.load(Ordering::Relaxed) {
+            state.island.refresh(&state);
             let editing = state.status.lock().map(|s| s.editing).unwrap_or(true);
             let windows = app.webview_windows();
             let snapshot = snapshot();

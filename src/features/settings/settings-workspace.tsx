@@ -396,6 +396,7 @@ function Workspace() {
                     scope={`${navigation.panel}:${inspectorTab}:${selected}`}
                   >
                     <SceneInspector
+                      demo={previewDemo}
                       sceneSettings={sceneSettings}
                       settings={settings}
                       lyricDocument={lyricDocument}

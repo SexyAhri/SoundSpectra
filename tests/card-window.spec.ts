@@ -55,6 +55,24 @@ test('native clip follows internal text layout without an outer window resize', 
   await expectCurrentRegions(page)
 })
 
+test('switching to island clears the original hit regions and switching back restores them', async ({ page }) => {
+  await fixture(page)
+  const regions = () => page.evaluate(() => (window as any).cardWindowProbe.regions.length)
+  await page.evaluate(() => {
+    const probe = (window as any).cardWindowProbe
+    probe.settingsChanged({ ...probe.settings, desktopCard: { ...probe.settings.desktopCard, displayMode: 'island' } })
+  })
+  await expect(page.locator('.mc-native-controls')).toHaveCount(0)
+  await expect.poll(regions).toBe(0)
+  await page.evaluate(() => {
+    const probe = (window as any).cardWindowProbe
+    probe.settingsChanged(probe.settings)
+  })
+  await expect(page.locator('.mc-control')).toHaveCount(3)
+  await expect.poll(regions).toBe(3)
+  await expectCurrentRegions(page)
+})
+
 test('identical polls and unrelated settings avoid publishing the same native clip', async ({ page }) => {
   await fixture(page)
   await expectCurrentRegions(page)

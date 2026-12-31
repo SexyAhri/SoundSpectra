@@ -19,6 +19,8 @@ export class SettingsHistory {
     const previous = capture(before), next = capture(after)
     const keys = (Object.keys(previous) as (keyof Snapshot)[]).filter(key => !same(previous[key], next[key]))
     if (!keys.length) return
+    // A mode switch must undo separately from the preceding size or color edit.
+    if (previous.desktopCard.displayMode !== next.desktopCard.displayMode) transaction = true
     const signature = keys.join(',')
     if (transaction || signature !== this.group || now - this.changedAt > 450 || this.future.length || !this.past.length) {
       this.past.push(previous)

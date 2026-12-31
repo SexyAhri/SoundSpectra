@@ -5,6 +5,7 @@ import {
   type SceneBounds,
 } from "./model";
 import { wallpaperNeedsSurface } from "../wallpaper-depth/wallpaper-layout";
+import { showsDesktopCard } from "../desktop-card/display-mode";
 
 export const styleKeys = [
   "effect",
@@ -66,7 +67,7 @@ export function displayBounds(settings: SpectrumSettings): SceneBounds {
   if (wallpaperNeedsSurface(settings.wallpaperDepth) || settings.lyrics.enabled)
     return { x: 0, y: 0, width: 1, height: 1 };
   const visible = sceneRegions(settings).filter((region) => region.visible);
-  if (settings.desktopCard.enabled)
+  if (showsDesktopCard(settings.desktopCard))
     visible.push({
       ...sceneRegions(settings)[0],
       bounds: settings.desktopCard.bounds,

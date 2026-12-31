@@ -38,7 +38,7 @@ node scripts/desktop.mjs --cargo test --manifest-path src-tauri/Cargo.toml --loc
 
 启动层完全遮盖工作台时，预览场景停止绘制，拾光绳、歌词与壁纸等预览暂停逐帧更新；淡出开始时恢复，在遮罩消失前预热画面。系统壁纸预览保留 WebP 质量与数据格式，使用异步编码，避免同步编码阻塞开场。声波共享固定采样包络与渐变，窗口隐藏时停止动画帧调度。
 
-应用动画不读取系统动态效果偏好。界面过渡、歌词跟随、灯效预览、壁纸视差、封面配色和拾光绳始终使用完整动画；功能自身的暂停、静音、隐藏和性能档位仍控制对应生命周期。回归应模拟两种系统偏好并验证行为一致。
+工作台过渡、歌词跟随、灯效预览、壁纸视差、封面配色和拾光绳始终使用完整动画，功能自身的暂停、静音、隐藏和性能档位仍控制对应生命周期。灵动岛的收放遵循系统动态效果偏好，关闭动画时直接切换尺寸。
 
 音乐平台接入、凭据与内置播放边界见 [音乐模块](MUSIC.md)。
 
@@ -58,8 +58,30 @@ node scripts/desktop.mjs --cargo test --manifest-path src-tauri/Cargo.toml --loc
 | `src-tauri/src/audio*.rs`、`dsp.rs`                          | 音源发现、进程树捕获、FFT 与分析事件                |
 | `src-tauri/src/now_playing.rs`、`lyrics/`、`lyrics.rs`       | Windows 媒体会话、缓存发现与联网歌词                |
 | `src-tauri/src/desktop.rs`                                   | 桌面挂载、鼠标穿透、几何与宿主恢复                  |
+| `src-tauri/src/island_window.rs`、`island_media.rs`          | Windows 灵动岛启停、显示状态、卡片音源和控制校验    |
+| `src-tauri/crates/deskisland-overlay/`                       | Windows 非激活原生浮层、显示器几何与命中测试         |
 | `src-tauri/src/settings.rs`、`application.rs`                | 原生校验、持久化、导入导出与备份                    |
 | `src-tauri/src/platform/macos/`、`src-tauri/macos/`          | Mac 音频、桌面、媒体信息、壁纸和 Swift 原生辅助程序 |
+
+### 灵动岛的宿主边界
+
+`desktopCard.displayMode` 仅在选择灵动岛时保存为 `island`。缺失、未知或无效值恢复为普通桌面卡片。场景中的 `desktop.card` 使用同一格式。模式不覆盖原卡片的样式、配色、几何和图层顺序。macOS 读取含模式的场景仍显示原卡片，保存时保留该字段。
+
+Windows 通过原有卡片同步路径管理一个独立置顶窗口，只有音乐卡片与桌面输出均开启并选中灵动岛时才创建。原生层复用桌面遮挡检查的更新周期和已有曲目缓存，内容不变时不重绘。主屏全屏、会话锁定、曲目信息缺失或过期时撤销命中。内置队列优先，外部只使用选定的捕获源。动作由卡片控制路径复核会话、曲目、方向与能力，灵动岛不再创建另一套系统媒体订阅。
+
+原生浮层仅在收放期间跟随桌面合成节奏绘制，复用按显示器缩放预处理的封面。工作台预览由 CSS 过渡驱动。两处均在静止时等待悬停 100 ms 或移出 120 ms，完整展开和收起分别用时 210 ms 与 180 ms。途中反向从当前画面继续。复测时覆盖快速往返、键盘焦点及关闭系统动画，分别检查工作台和真实桌面。
+
+原生库由 DeskIsland 维护，SoundSpectra 在仓库内固定 0.1.0 源码，仅 Windows 依赖，不需要本机安装另一个项目。同步时从原项目的同名目录取 `Cargo.toml` 和 `src`，可用 `git diff --no-index -- ../DeskIsland/src-tauri/crates/deskisland-overlay src-tauri/crates/deskisland-overlay` 复核。两个应用分别管理配置、会话与退出。
+
+界面、隐藏窗口生命周期和 QQ 音乐只读检查有独立入口。最后一条要求正在运行的 QQ 音乐提供有效的系统媒体会话。它比较真实媒体快照与灵动岛的曲目、封面和按钮能力，不发送播放命令。
+
+```powershell
+npm test -- tests/island-mode.spec.ts tests/card-transport.spec.ts tests/card-window.spec.ts tests/desktop-recovery.spec.ts
+node scripts/desktop.mjs --cargo test --manifest-path src-tauri/Cargo.toml --locked --lib island_window::tests::toggling_an_empty_island_releases_the_native_host -- --ignored --exact
+node scripts/desktop.mjs --cargo test --manifest-path src-tauri/Cargo.toml --locked --lib island_media::tests::installed_qqmusic_island_read_only -- --ignored --exact --nocapture
+```
+
+下方隔离桌面脚本还会检查模式切换、重启、两个开关和原卡片恢复。`debug_desktop_state.islandReady` 只表示已创建原生宿主，不能证明曲目可见或播放成功。
 
 ## 场景与区域约定
 

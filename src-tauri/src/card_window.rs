@@ -21,7 +21,8 @@ pub fn is_controls(label: &str) -> bool {
 pub fn sync(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     #[cfg(windows)]
     {
-        native::sync(app, settings)
+        native::sync(app, settings)?;
+        crate::island_window::sync(app, settings.island_enabled())
     }
     #[cfg(not(windows))]
     {
@@ -117,7 +118,7 @@ mod native {
         }
     }
     pub fn sync(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-        let enabled = settings.enabled && settings.desktop_card.enabled;
+        let enabled = settings.enabled && settings.desktop_card.on_desktop();
         let displays = displays::connected(app)?;
         for (label, window) in app.webview_windows() {
             if label.starts_with("card-controls:")
@@ -289,7 +290,7 @@ mod native {
         }
         let state = window.state::<std::sync::Arc<crate::AppState>>();
         let settings = state.settings.lock().map_err(|error| error.to_string())?;
-        if settings.enabled && settings.desktop_card.enabled {
+        if settings.enabled && settings.desktop_card.on_desktop() {
             unsafe {
                 ShowWindow(handle, SW_SHOWNOACTIVATE);
             }

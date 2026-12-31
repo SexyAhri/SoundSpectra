@@ -66,6 +66,8 @@ import { SceneLibraryDialog } from "./scene-library-dialog";
 import { layout, type SceneLayout } from "./scene-library";
 import { desktopLayout } from "./desktop-scenes";
 import { CardLayer } from "../desktop-card/card-layer";
+import { showsDesktopCard, usesIsland } from "../desktop-card/display-mode";
+import { IslandPreview } from "../desktop-card/island-preview";
 import {
   emptyNowPlaying,
   type NowPlaying,
@@ -328,7 +330,7 @@ function PreviewStage(props: StageProps) {
     const targets = sceneRegions(settings)
       .filter((region) => region.id !== current.region && region.visible)
       .map((region) => region.bounds);
-    if (settings.desktopCard.enabled) targets.push(settings.desktopCard.bounds);
+    if (showsDesktopCard(settings.desktopCard)) targets.push(settings.desktopCard.bounds);
     if (settings.lyrics.enabled) targets.push(settings.lyrics.bounds);
     const snapped =
       !current.resize && !event.altKey
@@ -582,7 +584,15 @@ function PreviewStage(props: StageProps) {
                   </div>
                 );
               })}
-            {settings.desktopCard.enabled && (
+            {settings.desktopCard.enabled && usesIsland(settings.desktopCard) && (
+              <IslandPreview
+                info={props.nowPlaying}
+                scale={size.width / Math.max(376, logicalScreen.width)}
+                interactive={props.active && !arranging && !props.masking && !disabled && !props.viewPreviewOnly}
+                demo={props.demo}
+              />
+            )}
+            {showsDesktopCard(settings.desktopCard) && (
               <CardLayer
                 onSnap={setGuides}
                 zIndex={layerIndex(settings, "card")}

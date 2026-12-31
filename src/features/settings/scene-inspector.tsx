@@ -29,6 +29,7 @@ import { MappingControls } from "../performance/mapping-controls";
 import "./module-settings.css";
 
 interface Props {
+  demo: boolean;
   lyricDocument: LyricDocument;
   nowPlaying?: NowPlaying;
   sceneSettings: SpectrumSettings;
@@ -52,6 +53,7 @@ interface Props {
 }
 
 function SceneInspectorContent({
+  demo,
   sceneSettings,
   settings,
   lyricDocument,
@@ -90,7 +92,7 @@ function SceneInspectorContent({
   const description = {
     scene: "选择灯效，调整当前区域的画面",
     lyrics: "选择文字编排，调整阅读与同步",
-    card: "选择卡片样式，布置歌曲信息",
+    card: null,
     wallpaper: "调整壁纸构图，点缀局部音乐微光",
     rail: "把应用、照片与便签挂在桌面上",
   }[panel];
@@ -104,11 +106,11 @@ function SceneInspectorContent({
           <Icon size={16} />
           <div className="inspector-heading-copy">
             <h2>{heading}</h2>
-            <p>
+            {panel !== "card" && <p>
               {panel === "scene"
                 ? `正在编辑：${sceneRegions(sceneSettings).find((r) => r.id === selected)?.name ?? "主区域"}`
                 : description}
-            </p>
+            </p>}
           </div>
         </div>
       )}
@@ -217,6 +219,7 @@ function SceneInspectorContent({
           )}
           {panel === "card" && (
             <CardControls
+              demo={demo}
               info={nowPlaying}
               settings={sceneSettings}
               update={updateScene}

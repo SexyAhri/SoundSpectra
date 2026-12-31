@@ -23,6 +23,10 @@ mod desktop_occlusion;
 mod displays;
 mod dsp;
 #[cfg(windows)]
+mod island_media;
+#[cfg(windows)]
+mod island_window;
+#[cfg(windows)]
 mod kugou_sync;
 mod lyrics;
 #[cfg(target_os = "macos")]
@@ -75,6 +79,8 @@ pub struct RuntimeStatus {
 }
 
 pub struct AppState {
+    #[cfg(windows)]
+    island: island_window::Host,
     music: Arc<music::MusicState>,
     now_playing: Mutex<now_playing::NowPlaying>,
     lyric_cache: Mutex<lyrics::LyricCache>,
@@ -144,7 +150,14 @@ fn debug_desktop_state(
     if !is_overlay(label) {
         return Err("找不到效果窗口".into());
     }
-    desktop::diagnostics(&app.get_webview_window(label).ok_or("找不到效果窗口")?)
+    let details = desktop::diagnostics(&app.get_webview_window(label).ok_or("找不到效果窗口")?)?;
+    #[cfg(windows)]
+    let details = {
+        let mut details = details;
+        details["islandReady"] = app.state::<Arc<AppState>>().island.ready().into();
+        details
+    };
+    Ok(details)
 }
 
 #[tauri::command]
@@ -305,6 +318,7 @@ fn commit_settings(
         // desktop WebView. Keep its native hit window synchronized without
         // interrupting the overlay's compositor.
         if let Err(error) = card_window::sync(&app, &settings) {
+            let _ = card_window::sync(&app, &old);
             return Err(error);
         }
     }
@@ -340,7 +354,9 @@ fn change_editing(app: &AppHandle, state: &AppState, editing: bool) -> Result<Se
     }
     let window = app.get_webview_window("overlay").ok_or("找不到频谱窗口")?;
     if editing {
-        if !settings.regions.is_empty() || !settings.region_visible || settings.desktop_card.enabled
+        if !settings.regions.is_empty()
+            || !settings.region_visible
+            || settings.desktop_card.on_desktop()
         {
             return Err("多个区域请在设置预览中布置".into());
         }
@@ -535,6 +551,8 @@ pub fn run() {
                 Err(error) => (Settings::default(), Some(error)),
             };
             let state = Arc::new(AppState {
+                #[cfg(windows)]
+                island: island_window::Host::default(),
                 music: Arc::new(music::MusicState::new(path.with_file_name("music"))),
                 now_playing: Mutex::new(now_playing::NowPlaying::default()),
                 lyric_cache: Mutex::new(lyrics::LyricCache::default()),
@@ -668,10 +686,11 @@ pub fn run() {
             });
         }
         if let tauri::RunEvent::Exit = event {
-            app.state::<Arc<AppState>>().music.persist();
-            app.state::<Arc<AppState>>()
-                .shutdown
-                .store(true, Ordering::Relaxed);
+            let state = app.state::<Arc<AppState>>();
+            state.shutdown.store(true, Ordering::Relaxed);
+            #[cfg(windows)]
+            state.island.stop();
+            state.music.persist();
         }
     });
 }

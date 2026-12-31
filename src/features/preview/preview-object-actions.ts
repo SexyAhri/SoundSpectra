@@ -44,6 +44,7 @@ export function previewObjectActions(
   const title = region?.name ?? (key === "lyrics" ? "歌词" : "音乐卡片");
   const order = sceneLayers(settings),
     position = order.indexOf(key);
+  if (key === "card" && position === -1) return { title, actions: [] };
   const enabled = region
     ? region.visible
     : key === "lyrics"

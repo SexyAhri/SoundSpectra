@@ -83,6 +83,7 @@ function assertSaved(settings) {
 }
 async function assertDesktop() {
   const desktop = await invoke('debug_desktop_state')
+  assert.equal(desktop.islandReady, false)
   assert.equal(desktop.attached, true)
   assert.equal(desktop.visible, true)
   assert.equal(desktop.topmost, false)
@@ -115,7 +116,7 @@ try {
   await assert.rejects(invoke('debug_card_hit_test', { points: [] }), /未启用音乐控制/)
   settings = await invoke('update_settings', { settings: { ...settings,
     enabled: true, regionVisible: false, regions: [], quality: 'eco',
-    desktopCard: { ...settings.desktopCard, enabled: false },
+    desktopCard: { ...settings.desktopCard, enabled: false, displayMode: 'desktop' },
     lyrics: { ...settings.lyrics, enabled: false },
     wallpaperDepth: { ...settings.wallpaperDepth, enabled: false },
   } })
@@ -161,6 +162,35 @@ try {
   await invoke('update_settings', { settings: before })
   await assertDesktop()
   report.checks.push('Desktop hide and re-enable persist and restore the card')
+  const island = await invoke('update_settings', { settings: { ...before,
+    desktopCard: { ...before.desktopCard, displayMode: 'island' },
+  } })
+  assertSaved(island)
+  assert.deepEqual(island.desktopCard, { ...before.desktopCard, displayMode: 'island' })
+  const host = await invoke('debug_desktop_state')
+  assert.equal(host.islandReady, true)
+  assert.equal(host.visible, false)
+  assert.equal((await invoke('debug_card_hit_test', { points: [] })).visible, false)
+  report.checks.push('Island mode starts a separate native host and removes the old card and button window')
+  await stop()
+  await start()
+  assert.deepEqual((await invoke('get_settings')).desktopCard, island.desktopCard)
+  await expect.poll(async () => (await invoke('debug_desktop_state')).islandReady, { timeout: 15000 }).toBe(true)
+  await assert.rejects(invoke('debug_card_hit_test', { points: [] }), /未启用音乐控制/)
+  for (const hidden of [
+    { ...island, enabled: false },
+    { ...island, desktopCard: { ...island.desktopCard, enabled: false } },
+  ]) {
+    await invoke('update_settings', { settings: hidden })
+    assert.equal((await invoke('debug_desktop_state')).islandReady, false)
+    await invoke('update_settings', { settings: island })
+    assert.equal((await invoke('debug_desktop_state')).islandReady, true)
+  }
+  const restored = await invoke('update_settings', { settings: before })
+  assertSaved(restored)
+  assert.deepEqual(restored.desktopCard, before.desktopCard)
+  await assertDesktop()
+  report.checks.push('Island survives restart, follows both switches, and restores the original card and controls')
   assert.deepEqual(report.errors, [])
 } catch (error) {
   report.failure = String(error)

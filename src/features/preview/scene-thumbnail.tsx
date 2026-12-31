@@ -6,6 +6,7 @@ import { defaults, type SceneBounds } from "../spectrum/model";
 import { sceneThumbnailCapture } from "./scene-thumbnail-captures";
 import { sceneSignature } from "./scene-signature";
 import { useSceneSnapshot } from "./use-scene-snapshot";
+import { usesIsland } from "../desktop-card/display-mode";
 import "./scene-thumbnail.css";
 
 const position = (bounds: SceneBounds): CSSProperties => ({
@@ -58,7 +59,9 @@ export function SceneThumbnail({ scene, savedId, updated }: { scene: SceneLayout
           <i />
         </span>
       )}
-      {scene.desktop?.card.enabled && (
+      {scene.desktop?.card.enabled && (usesIsland(scene.desktop.card) ? (
+        <span className="scene-thumbnail-island" />
+      ) : (
         <span
           className={`scene-thumbnail-card scene-thumbnail-card-${scene.desktop.card.variant}`}
           style={position(scene.desktop.card.bounds)}
@@ -69,7 +72,7 @@ export function SceneThumbnail({ scene, savedId, updated }: { scene: SceneLayout
             <b />
           </span>
         </span>
-      )}
+      ))}
       <span className="scene-thumbnail-caption">布局示意</span>
     </span>
   );

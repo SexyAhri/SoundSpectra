@@ -130,6 +130,31 @@ mod tests {
         assert!(merge(&current, json!({"desktop":desktop})).is_err());
     }
     #[test]
+    fn island_scenes_restore_desktop_card_and_keep_output_preferences() {
+        let mut current = Settings::default();
+        current.enabled = false;
+        current.desktop_card.enabled = true;
+        current.desktop_card.variant = "floating".into();
+        current.desktop_card.accent_color = Some("#efdabc".into());
+        let mut lyrics = serde_json::to_value(&current.lyrics).unwrap();
+        lyrics.as_object_mut().unwrap().remove("folder");
+        lyrics.as_object_mut().unwrap().remove("offsetMs");
+        let desktop = json!({"desktop": {"version": 1, "card": current.desktop_card, "lyrics": lyrics, "followCover": false}});
+        let mut island = desktop.clone();
+        island["desktop"]["card"]["displayMode"] = json!("island");
+        let selected = merge(&current, island).unwrap();
+        assert!(!selected.enabled);
+        assert_eq!(
+            selected.desktop_card.display_mode,
+            crate::settings::CardDisplayMode::Island
+        );
+        assert_eq!(selected.desktop_card.bounds, current.desktop_card.bounds);
+        let restored = merge(&selected, desktop).unwrap();
+        assert_eq!(restored.desktop_card, current.desktop_card);
+        assert!(!restored.enabled);
+    }
+
+    #[test]
     fn desktop_layer_order_is_persisted_and_invalid_orders_are_rejected() {
         let current = Settings::default();
         let mut lyrics = serde_json::to_value(&current.lyrics).unwrap();

@@ -3,6 +3,7 @@ import { musicEffects } from "../spectrum/music-engine/catalog";
 import { desktopLayout, desktopPresets, scenePatch } from "./desktop-scenes";
 import type { SavedScene, SceneLayout } from "./scene-library";
 import { sceneSignature } from "./scene-signature";
+import { usesIsland } from "../desktop-card/display-mode";
 
 export function sceneName(
   settings: SpectrumSettings,
@@ -47,11 +48,12 @@ export function sceneStatus(
   const visible =
     settings.regionVisible || settings.regions.some((region) => region.visible);
   if (!visible) {
+    const island = usesIsland(settings.desktopCard);
     const mode =
       settings.desktopCard.enabled && settings.lyrics.enabled
-        ? "卡片与歌词模式"
+        ? island ? "灵动岛与歌词模式" : "卡片与歌词模式"
         : settings.desktopCard.enabled
-          ? "音乐卡片模式"
+          ? island ? "灵动岛模式" : "音乐卡片模式"
           : settings.lyrics.enabled
             ? "歌词模式"
             : settings.wallpaperDepth.enabled ||

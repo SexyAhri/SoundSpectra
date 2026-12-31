@@ -71,6 +71,7 @@ export function parseDesktopScene(value: unknown): DesktopScene {
     delete result.lyrics.fontStyle;
   if ("accentColor" in comparable.card && !result.card.accentColor)
     delete comparable.card.accentColor;
+  if (!result.card.displayMode) delete comparable.card.displayMode;
   if (typeof source.followCover !== "boolean" || !same(result, comparable))
     throw Error("桌面方案版本或展示参数无效。");
   return result;

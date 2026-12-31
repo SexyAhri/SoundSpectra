@@ -173,10 +173,35 @@ pub struct Bounds {
     pub height: f64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", from = "serde_json::Value")]
+pub enum CardDisplayMode {
+    #[default]
+    Desktop,
+    Island,
+}
+
+impl From<serde_json::Value> for CardDisplayMode {
+    fn from(value: serde_json::Value) -> Self {
+        match value.as_str() {
+            Some("island") => Self::Island,
+            _ => Self::Desktop,
+        }
+    }
+}
+
+impl CardDisplayMode {
+    fn is_desktop(&self) -> bool {
+        *self == Self::Desktop
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesktopCard {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "CardDisplayMode::is_desktop")]
+    pub display_mode: CardDisplayMode,
     pub variant: String,
     pub bounds: Bounds,
     #[serde(
@@ -185,6 +210,13 @@ pub struct DesktopCard {
     )]
     pub accent_color: Option<String>,
 }
+
+impl DesktopCard {
+    pub fn on_desktop(&self) -> bool {
+        self.enabled && (!cfg!(windows) || self.display_mode == CardDisplayMode::Desktop)
+    }
+}
+
 fn card_accent<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
@@ -202,6 +234,7 @@ impl Default for DesktopCard {
     fn default() -> Self {
         Self {
             enabled: false,
+            display_mode: CardDisplayMode::Desktop,
             variant: "record".into(),
             accent_color: None,
             bounds: Bounds {
@@ -652,6 +685,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    #[cfg(windows)]
+    pub fn island_enabled(&self) -> bool {
+        self.enabled
+            && self.desktop_card.enabled
+            && self.desktop_card.display_mode == CardDisplayMode::Island
+    }
+
     pub fn display_bounds(&self) -> Option<Bounds> {
         // Avoid independently placed rails without resizing the native host
         // every time a rail moves. The overlay remains click-through.
@@ -672,7 +712,7 @@ impl Settings {
         if self.region_visible {
             bounds.push(&self.bounds);
         }
-        if self.desktop_card.enabled {
+        if self.desktop_card.on_desktop() {
             bounds.push(&self.desktop_card.bounds);
         }
         if self.lyrics.enabled {
@@ -1001,6 +1041,72 @@ mod tests {
             .unwrap()
             .contains_key("accentColor"));
     }
+    #[test]
+    fn legacy_or_unrecognized_card_modes_keep_the_desktop_layout() {
+        let saved = super::DesktopCard {
+            enabled: true,
+            variant: "floating".into(),
+            accent_color: Some("#efb273".into()),
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&saved).unwrap();
+        assert!(json.get("displayMode").is_none());
+        assert_eq!(
+            serde_json::from_value::<super::DesktopCard>(json.clone()).unwrap(),
+            saved
+        );
+        for mode in [
+            serde_json::json!("desktop"),
+            serde_json::json!("future"),
+            serde_json::json!(null),
+            serde_json::json!(true),
+        ] {
+            json["displayMode"] = mode;
+            let loaded: super::DesktopCard = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(loaded, saved);
+            assert!(loaded.on_desktop());
+        }
+    }
+
+    #[test]
+    fn island_round_trips_without_resizing_the_desktop_or_losing_card_settings() {
+        let mut settings = super::Settings::default();
+        settings.region_visible = false;
+        settings.enabled = true;
+        settings.desktop_card.enabled = true;
+        settings.desktop_card.variant = "afternoon".into();
+        settings.desktop_card.accent_color = Some("#12abef".into());
+        let card = settings.desktop_card.clone();
+        let mut json = serde_json::to_value(&settings).unwrap();
+        json["desktopCard"]["displayMode"] = serde_json::json!("island");
+        let mut loaded: super::Settings = serde_json::from_value(json).unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&loaded).unwrap()["desktopCard"]["displayMode"],
+            "island"
+        );
+        #[cfg(windows)]
+        {
+            assert!(!loaded.desktop_card.on_desktop());
+            assert!(loaded.island_enabled());
+            assert_eq!(loaded.display_bounds(), None);
+            loaded.region_visible = true;
+            assert_eq!(loaded.display_bounds(), Some(loaded.bounds.clone()));
+            loaded.region_visible = false;
+            loaded.enabled = false;
+            assert!(!loaded.island_enabled());
+            loaded.enabled = true;
+            loaded.desktop_card.enabled = false;
+            assert!(!loaded.island_enabled());
+            loaded.desktop_card.enabled = true;
+        }
+        #[cfg(not(windows))]
+        assert!(loaded.desktop_card.on_desktop());
+        loaded.desktop_card.display_mode = super::CardDisplayMode::Desktop;
+        assert_eq!(loaded.desktop_card, card);
+        assert_eq!(loaded.display_bounds(), Some(card.bounds));
+    }
+
     #[test]
     fn desktop_card_extends_host_bounds_and_legacy_settings_default_to_hidden() {
         let mut settings = super::Settings::default();
