@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LoaderCircle, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { native } from "../spectrum/bridge";
-import type { NowPlaying } from "./use-now-playing";
+import { isFreshObservation, type NowPlaying } from "./use-now-playing";
 
 type Action = "previous" | "next" | "play" | "pause";
 export function CardTransport({
@@ -19,7 +19,8 @@ export function CardTransport({
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState("");
   const busy = useRef(false);
-  const identity = `${info.sessionId}:${info.trackId}`;
+  const identity = JSON.stringify([info.processId, info.sessionId, info.trackId]);
+  const pressed = useRef<{ identity: string; action: Action } | null>(null);
   const latest = useRef(identity);
   latest.current = identity;
   useEffect(() => {
@@ -36,12 +37,11 @@ export function CardTransport({
     !native ||
     !info.sessionId ||
     !info.trackId ||
-    !!info.issue ||
+    info.issue != null ||
     info.playbackAvailable === false ||
-    !info.updated ||
-    Date.now() - info.updated > 4000;
+    !isFreshObservation(info.updated);
   const send = async (action: Action) => {
-    if (busy.current || unavailable || !info.controls?.[action]) return;
+    if (busy.current || unavailable || !isFreshObservation(info.updated) || !info.controls?.[action]) return;
     busy.current = true;
     setPending(action);
     setError("");
@@ -108,7 +108,23 @@ export function CardTransport({
             ]
               .filter(Boolean)
               .join("\n")}
-            onClick={() => void send(action)}
+            onPointerDown={(event) => {
+              if (event.button === 0) pressed.current = { identity, action };
+            }}
+            onPointerCancel={() => { pressed.current = null; }}
+            onKeyDown={(event) => {
+              if (event.key !== " " && event.key !== "Enter") return;
+              if (event.repeat) event.preventDefault();
+              else pressed.current = { identity, action };
+            }}
+            onClick={() => {
+              // A poll can change the song or invert the toggle while held.
+              // Assistive technology may dispatch a click without a press.
+              const start = pressed.current;
+              pressed.current = null;
+              if (!start || (start.identity === identity && start.action === action))
+                void send(action);
+            }}
           >
             <Icon
               className={pending === action ? "mc-control-loading" : undefined}

@@ -3,7 +3,11 @@ use super::{
     queue::{Order, PlayMode},
     MusicState,
 };
-use crate::{card_controls::MediaCapabilities, now_playing_state::NowPlaying, AppState};
+use crate::{
+    card_controls::{MediaAction, MediaCapabilities, BUILTIN_SESSION},
+    now_playing_state::NowPlaying,
+    AppState,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     ops::RangeInclusive,
@@ -259,6 +263,34 @@ impl Playback {
         self.view.playing = true;
         self.reported = Instant::now();
     }
+    fn card_track_id(&self, track: &Track) -> String {
+        format!("music:{}:{}", self.view.generation, track.id)
+    }
+    fn card_playing(&self, fresh: bool) -> bool {
+        self.view.playing && fresh && self.view.phase == "playing"
+    }
+    fn check_card(&self, track_id: &str, action: &str) -> Result<(), String> {
+        let v = &self.view;
+        let track = v.queue.get(v.index).ok_or("内置播放已停止")?;
+        if v.suspended || self.audio.is_none() || v.error.is_some() || v.phase == "error" {
+            return Err("内置播放暂不可用".into());
+        }
+        if self.card_track_id(track) != track_id {
+            return Err("歌曲已切换，请稍后重试".into());
+        }
+        let playing = self.card_playing(self.reported.elapsed().as_secs_f64() < 3.0);
+        let allowed = match action {
+            "previous" => v.can_previous,
+            "next" => v.can_next,
+            "play" => !playing,
+            "pause" => playing,
+            _ => false,
+        };
+        if !allowed {
+            return Err("当前播放状态不支持此操作".into());
+        }
+        Ok(())
+    }
 }
 impl Drop for Playback {
     fn drop(&mut self) {
@@ -300,13 +332,14 @@ pub fn snapshot(state: &MusicState) -> Option<NowPlaying> {
     }
     let t = v.queue.get(v.index)?;
     let fresh = p.reported.elapsed().as_secs_f64() < 3.0;
+    let playing = p.card_playing(fresh);
     Some(NowPlaying {
         title: t.title.clone(),
         artist: t.artist.clone(),
         album: t.album.clone(),
         cover: p.cover.clone(),
         position: (v.position
-            + if v.playing && fresh && v.phase == "playing" {
+            + if playing {
                 p.reported.elapsed().as_secs_f64()
             } else {
                 0.0
@@ -314,7 +347,7 @@ pub fn snapshot(state: &MusicState) -> Option<NowPlaying> {
         .min(v.duration),
         duration: v.duration,
         timeline_available: fresh && v.duration > 0.0 && p.audio.is_some() && v.phase != "error",
-        playing: v.playing && fresh && v.phase == "playing",
+        playing,
         source: format!(
             "SoundSpectra · {}",
             state.provider().map_or("音乐库", |p| p.name())
@@ -322,9 +355,9 @@ pub fn snapshot(state: &MusicState) -> Option<NowPlaying> {
         process_id: Some(std::process::id()),
         updated: super::now(),
         issue: v.error.clone(),
-        track_id: format!("music:{}:{}", v.generation, t.id),
+        track_id: p.card_track_id(t),
         playback_available: p.audio.is_some(),
-        session_id: "soundspectra-music".into(),
+        session_id: BUILTIN_SESSION.into(),
         controls: MediaCapabilities {
             previous: v.can_previous,
             next: v.can_next,
@@ -590,21 +623,59 @@ pub fn control(
     action: &str,
     value: Option<f64>,
 ) -> Result<(), String> {
+    control_inner(app, state, action, value, None)
+}
+
+pub(crate) fn control_card(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    action: MediaAction,
+    track_id: &str,
+    source_revision: Option<u64>,
+) -> Result<(), String> {
+    let _dispatch = state.music.dispatch.lock().map_err(|e| e.to_string())?;
+    if let Some(revision) = source_revision {
+        if state
+            .audio_source
+            .lock()
+            .map_err(|e| e.to_string())?
+            .revision
+            != revision
+        {
+            return Err("音源已切换，请稍后重试".into());
+        }
+    }
+    let action = match action {
+        MediaAction::Previous => "previous",
+        MediaAction::Next => "next",
+        MediaAction::Play => "play",
+        MediaAction::Pause => "pause",
+    };
+    control_inner(app, state, action, None, Some(track_id))
+}
+
+fn control_inner(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    action: &str,
+    value: Option<f64>,
+    expected_track: Option<&str>,
+) -> Result<(), String> {
     if action == "recover" {
         let index = state.music.playback.lock().unwrap().view.index;
         return load_variant(app, state, None, index, None, true, false, None);
     }
-    let needs_audio = {
+    if action == "play" && expected_track.is_none() {
         let p = state.music.playback.lock().unwrap();
-        p.view.suspended || (p.audio.is_none() && p.view.phase == "paused")
-    };
-    if action == "play" && needs_audio {
-        let index = state.music.playback.lock().unwrap().view.index;
-        return load_variant(app, state, None, index, None, true, false, None);
-    }
-    if action == "play" && state.music.playback.lock().unwrap().view.phase == "error" {
-        let index = state.music.playback.lock().unwrap().view.index;
-        return load(app, state, None, index);
+        let index = p.view.index;
+        if p.view.suspended || (p.audio.is_none() && p.view.phase == "paused") {
+            drop(p);
+            return load_variant(app, state, None, index, None, true, false, None);
+        }
+        if p.view.phase == "error" {
+            drop(p);
+            return load(app, state, None, index);
+        }
     }
     if action == "stop" {
         let mut p = state.music.playback.lock().unwrap();
@@ -666,6 +737,9 @@ pub fn control(
         return load(app, state, None, index);
     } else if action == "next" || action == "previous" || action == "retry" {
         let mut p = state.music.playback.lock().unwrap();
+        if let Some(track_id) = expected_track {
+            p.check_card(track_id, action)?;
+        }
         let (mode, len, current) = (p.view.mode, p.view.queue.len(), p.view.index);
         let index = if action == "next" {
             p.order
@@ -686,10 +760,15 @@ pub fn control(
             let _ = app.emit_to("music-player", "music-player-wake", ());
             return Ok(());
         }
+        // 释放播放锁后，音频反馈仍可能自动换歌。加载前再次核对同一代队列。
+        let expected = expected_track.map(|_| (p.view.generation, p.view.revision));
         drop(p);
-        return load(app, state, None, index);
+        return load_variant(app, state, None, index, None, false, false, expected);
     } else {
         let mut p = state.music.playback.lock().unwrap();
+        if let Some(track_id) = expected_track {
+            p.check_card(track_id, action)?;
+        }
         // A restored paused session can change its saved position before its
         // audio is fetched again on Play.
         let restored_seek = action == "seek"
@@ -1117,6 +1196,37 @@ mod tests {
                 fallback: None,
             },
         }
+    }
+    #[test]
+    fn card_clicks_follow_the_loaded_queue_entry_and_current_direction() {
+        let mut p = Playback::default();
+        let (generation, song, _) = p
+            .prepare(Some(vec![track("same"), track("same")]), 0, 0.0, true)
+            .unwrap();
+        let first = p.card_track_id(&song);
+        assert!(p.check_card(&first, "play").is_err());
+        assert!(p.commit_audio(generation, audio()));
+        p.view.phase = "playing".into();
+        assert!(p.check_card(&first, "previous").is_err());
+        assert!(p.check_card(&first, "next").is_ok());
+        assert!(p.check_card(&first, "play").is_err());
+        assert!(p.check_card(&first, "pause").is_ok());
+        p.view.playing = false;
+        assert!(p.check_card(&first, "pause").is_err());
+        assert!(p.check_card(&first, "play").is_ok());
+
+        let (generation, song, _) = p.prepare(None, 1, 0.0, false).unwrap();
+        assert!(p.commit_audio(generation, audio()));
+        let second = p.card_track_id(&song);
+        assert_ne!(first, second);
+        assert!(p.check_card(&first, "play").is_err());
+        assert!(p.check_card(&second, "previous").is_ok());
+        assert!(p.check_card(&second, "next").is_err());
+        p.view.suspended = true;
+        assert!(p.check_card(&second, "play").is_err());
+        p.view.suspended = false;
+        p.view.error = Some("播放失败".into());
+        assert!(p.check_card(&second, "previous").is_err());
     }
     #[test]
     fn rapid_selection_cancels_old_work_and_pause_survives_audio_completion() {

@@ -38,6 +38,26 @@ test('pending prevents duplicate clicks; failures are visible and a source chang
   await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeDisabled()
 })
 
+test('a held media button cannot change its action or target on release', async ({ page }) => {
+  const toggle = page.locator('button.mc-control-primary')
+  await toggle.hover()
+  await page.mouse.down()
+  await page.evaluate(() => (window as any).cardProbe.set({ playing: false }))
+  await expect(toggle).toHaveAttribute('aria-label', '播放')
+  await page.mouse.up()
+  expect(await page.evaluate(() => (window as any).transportProbe.calls)).toEqual([])
+  await toggle.focus()
+  await page.keyboard.down('Space')
+  await page.evaluate(() => (window as any).cardProbe.set({ trackId: 'source:track-b', title: '切换后的曲目' }))
+  await expect(toggle).toHaveAttribute('title', /切换后的曲目/)
+  await page.keyboard.up('Space')
+  expect(await page.evaluate(() => (window as any).transportProbe.calls)).toEqual([])
+  await toggle.click()
+  expect(await page.evaluate(() => (window as any).transportProbe.calls)).toEqual([
+    { command: 'control_card_media', args: { action: 'play', sessionId: 'QQMusic.exe', trackId: 'source:track-b' } },
+  ])
+})
+
 test('unsupported, stale and inactive media never dispatch; buttons fit all small layouts', async ({ page }) => {
   for (const variant of ['record', 'compact', 'afternoon', 'floating']) {
     await page.evaluate(variant => { (window as any).cardProbe.layout({ variant, width: 240, height: 80, sound: false }); (window as any).cardProbe.set({ controls: { previous: false, next: true, play: true, pause: true } }) }, variant)

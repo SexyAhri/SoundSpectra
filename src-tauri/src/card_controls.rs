@@ -6,6 +6,8 @@ use tauri::{State, WebviewWindow};
 #[cfg(windows)]
 static MEDIA_OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub(crate) const BUILTIN_SESSION: &str = "soundspectra-music";
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaCapabilities {
@@ -21,6 +23,31 @@ pub enum MediaAction {
     Next,
     Play,
     Pause,
+}
+
+#[cfg(windows)]
+impl MediaCapabilities {
+    fn allows(&self, action: MediaAction) -> bool {
+        match action {
+            MediaAction::Previous => self.previous,
+            MediaAction::Next => self.next,
+            MediaAction::Play => self.play,
+            MediaAction::Pause => self.pause,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl MediaAction {
+    pub(crate) fn available(self, media: &crate::now_playing::NowPlaying) -> bool {
+        !media.session_id.is_empty()
+            && media.controls.allows(self)
+            && match self {
+                Self::Play => !media.playing,
+                Self::Pause => media.playing,
+                Self::Previous | Self::Next => true,
+            }
+    }
 }
 
 pub(crate) fn media_window(label: &str) -> bool {
@@ -54,34 +81,31 @@ pub async fn control_card_media(
     if !media_window(window.label()) {
         return Err("不支持的窗口".into());
     }
-    if session_id == "soundspectra-music" {
-        let current = crate::music::playback::snapshot(&state.music).ok_or("内置播放已停止")?;
-        if current.track_id != track_id {
-            return Err("歌曲已切换，请稍后重试".into());
-        }
-        let action = match action {
-            MediaAction::Previous => "previous",
-            MediaAction::Next => "next",
-            MediaAction::Play => "play",
-            MediaAction::Pause => "pause",
-        };
-        let state = state.inner().clone();
-        return tauri::async_runtime::spawn_blocking(move || {
-            crate::music::playback::control(&app, &state, action, None)
-        })
-        .await
-        .map_err(|_| "内置播放控制失败")?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch(&app, &state, action, &track_id, &session_id, None)
+    })
+    .await
+    .map_err(|_| "媒体控制失败，请重试")?
+}
+
+pub(crate) fn dispatch(
+    app: &tauri::AppHandle,
+    state: &Arc<AppState>,
+    action: MediaAction,
+    track_id: &str,
+    session_id: &str,
+    source_revision: Option<u64>,
+) -> Result<(), String> {
+    if session_id == BUILTIN_SESSION {
+        return crate::music::playback::control_card(app, state, action, track_id, source_revision);
     }
     #[cfg(windows)]
     {
-        let state = state.inner().clone();
-        tokio::task::spawn_blocking(move || control(&state, action, &track_id, &session_id))
-            .await
-            .map_err(|error| error.to_string())?
+        control(state, action, track_id, session_id)
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, action, track_id, session_id);
         Err("当前平台未提供媒体控制".into())
     }
 }
@@ -127,11 +151,11 @@ fn control(
         .lock()
         .map_err(|error| error.to_string())?
         .process_id;
-    let observed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-    if !current_request(&current, track_id, session_id, pid, revision, observed) {
+    let observed = crate::now_playing::now();
+    if crate::music::playback::active(state)
+        || !action.available(&current)
+        || !current_request(&current, track_id, session_id, pid, revision, observed)
+    {
         return Err("播放器已变化，请稍后重试".into());
     }
     let target = state
@@ -160,11 +184,10 @@ fn control(
             .lock()
             .map_err(|error| error.to_string())?
             .process_id;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let now = crate::now_playing::now();
         if source.revision != revision
+            || crate::music::playback::active(state)
+            || !action.available(&latest)
             || !current_request(&latest, track_id, session_id, latest_pid, revision, now)
             || latest_pid != pid
         {
@@ -197,33 +220,33 @@ fn control(
         .TryGetMediaPropertiesAsync()
         .and_then(|operation| operation.join())
         .map_err(|error| error.to_string())?;
-    if properties.Title().unwrap_or_default().to_string() != current.title
-        || properties.Artist().unwrap_or_default().to_string() != current.artist
-        || properties.AlbumTitle().unwrap_or_default().to_string() != current.album
-    {
+    let (title, artist, album, _) = crate::now_playing::metadata_signature(&properties);
+    if title != current.title || artist != current.artist || album != current.album {
         return Err("歌曲正在切换，请稍后重试".into());
     }
-    let caps = capabilities(session);
-    let allowed = match action {
-        MediaAction::Previous => caps.previous,
-        MediaAction::Next => caps.next,
-        MediaAction::Play => caps.play,
-        MediaAction::Pause => caps.pause,
-    };
-    if !allowed {
+    if !capabilities(session).allows(action) {
         return Err("播放器不支持此操作".into());
     }
     let source = state
         .audio_source
         .lock()
         .map_err(|error| error.to_string())?;
+    let latest = state
+        .now_playing
+        .lock()
+        .map_err(|error| error.to_string())?
+        .clone();
     if source.revision != revision
-        || state
-            .now_playing
-            .lock()
-            .map_err(|error| error.to_string())?
-            .track_id
-            != track_id
+        || crate::music::playback::active(state)
+        || !action.available(&latest)
+        || !current_request(
+            &latest,
+            track_id,
+            session_id,
+            pid,
+            revision,
+            crate::now_playing::now(),
+        )
         || state
             .status
             .lock()
@@ -249,6 +272,15 @@ fn control(
 }
 
 #[cfg(windows)]
+pub(crate) fn valid_observation(current: &crate::now_playing::NowPlaying, observed: u64) -> bool {
+    current.playback_available
+        && current.updated != 0
+        && observed.saturating_sub(current.updated) <= 4000
+        && current.updated <= observed.saturating_add(2000)
+        && current.issue.is_none()
+}
+
+#[cfg(windows)]
 fn current_request(
     current: &crate::now_playing::NowPlaying,
     track: &str,
@@ -264,10 +296,7 @@ fn current_request(
         && current.session_id == session
         && current.process_id == pid
         && pid.is_some()
-        && current.playback_available
-        && observed.saturating_sub(current.updated) <= 4000
-        && current.updated <= observed + 2000
-        && current.issue.is_none()
+        && valid_observation(current, observed)
 }
 
 #[cfg(all(test, windows))]

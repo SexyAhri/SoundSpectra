@@ -45,6 +45,13 @@ export const emptyNowPlaying: NowPlaying = {
   issue: null,
 };
 
+// Shared by the original controls and the island. Match card_controls.rs.
+export const maxObservationAge = 4000;
+export function isFreshObservation(updated: number) {
+  const age = Date.now() - updated;
+  return updated > 0 && age >= -2000 && age <= maxObservationAge;
+}
+
 const snapshotFields = [
   "title", "artist", "album", "cover", "position", "duration", "playing",
   "source", "processId", "updated", "issue", "timelineAvailable",

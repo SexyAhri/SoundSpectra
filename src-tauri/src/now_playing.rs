@@ -29,7 +29,7 @@ extern "system" {
 
 pub use crate::now_playing_state::NowPlaying;
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -104,7 +104,7 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
         None
     }
 }
-fn metadata_signature(properties: &Properties) -> (String, String, String, i32) {
+pub(crate) fn metadata_signature(properties: &Properties) -> (String, String, String, i32) {
     (
         clean(properties.Title().unwrap_or_default().to_string()),
         clean(properties.Artist().unwrap_or_default().to_string()),
@@ -140,16 +140,17 @@ fn read(manager: &Manager, target: &Target) -> Result<NowPlaying, String> {
         let Ok(id) = session.SourceAppUserModelId() else {
             continue;
         };
-        if matches_session(&id.to_string(), target) {
+        let id = id.to_string();
+        if matches_session(&id, target) {
             let playing = session
                 .GetPlaybackInfo()
                 .and_then(|p| p.PlaybackStatus())
                 .is_ok_and(|s| s.0 == 4);
-            candidates.push((playing, session));
+            candidates.push((playing, session, id));
         }
     }
-    candidates.sort_by_key(|(playing, _)| !playing);
-    let Some((playing, session)) = candidates.first() else {
+    candidates.sort_by_key(|(playing, _, _)| !playing);
+    let Some((playing, session, session_id)) = candidates.first() else {
         return Ok(NowPlaying::default());
     };
     let properties = session
@@ -212,18 +213,14 @@ fn read(manager: &Manager, target: &Target) -> Result<NowPlaying, String> {
         }
     }
     value.updated = now();
-    value.session_id = session
-        .SourceAppUserModelId()
-        .unwrap_or_default()
-        .to_string();
-    value.controls = crate::card_controls::capabilities(session);
+    value.session_id = session_id.clone();
+    // 控制时需要唯一会话。复用本轮枚举结果，不给同一应用的歧义会话开放按钮。
+    if !value.title.is_empty() && !candidates.iter().skip(1).any(|(_, _, id)| id == session_id) {
+        value.controls = crate::card_controls::capabilities(session);
+    }
     let mut identity = DefaultHasher::new();
     target.pid.hash(&mut identity);
-    session
-        .SourceAppUserModelId()
-        .unwrap_or_default()
-        .to_string()
-        .hash(&mut identity);
+    session_id.hash(&mut identity);
     signature.hash(&mut identity);
     (value.duration * 10.0)
         .round()
@@ -241,12 +238,19 @@ pub fn get_now_playing(
     if !crate::card_controls::media_window(window.label()) {
         return Err("不支持的窗口".into());
     }
+    snapshot(&state)
+}
+
+pub(crate) fn snapshot(state: &AppState) -> Result<NowPlaying, String> {
     if let Some(value) = crate::music::playback::snapshot(&state.music) {
         return Ok(value);
     }
     let status = state.status.lock().map_err(|e| e.to_string())?.clone();
     let mut value = state.now_playing.lock().map_err(|e| e.to_string())?.clone();
-    if value.process_id != status.process_id || now().saturating_sub(value.updated) > 10_000 {
+    if value.session_id == crate::card_controls::BUILTIN_SESSION
+        || value.process_id != status.process_id
+        || now().saturating_sub(value.updated) > 10_000
+    {
         value = NowPlaying::default();
     }
     value.source = status.source_name.unwrap_or_default();
@@ -315,12 +319,7 @@ pub fn start(state: Arc<AppState>) {
                 netease_clock = netease::Clock::default();
                 netease_cover.clear();
             }
-            if value.updated == 0 {
-                value.updated = now();
-            }
-            if !value.track_id.is_empty() {
-                value.track_id = format!("{revision}:{}", value.track_id);
-            }
+            stamp_observation(&mut value, revision);
             // A slow metadata/cover request must never overwrite a newer selection.
             let source = state.audio_source.lock().unwrap();
             if source.revision == revision && !crate::music::playback::active(&state) {
@@ -346,6 +345,42 @@ pub fn start(state: Arc<AppState>) {
             unsafe { RoUninitialize() }
         }
     });
+}
+
+fn stamp_observation(value: &mut NowPlaying, revision: u64) {
+    if value.updated == 0 {
+        value.updated = now();
+    }
+    if !value.track_id.is_empty() {
+        value.track_id = format!("{revision}:{}", value.track_id);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn read_installed_player(player: &str, revision: u64) -> Result<NowPlaying, String> {
+    if unsafe { RoInitialize(1) } < 0 {
+        return Err("系统媒体接口不可用".into());
+    }
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { RoUninitialize() };
+        }
+    }
+    let _apartment = Apartment;
+    let target = crate::audio_discovery::scan()?
+        .targets
+        .into_iter()
+        .find(|target| target.player_id.as_deref() == Some(player))
+        .ok_or("未找到指定播放器")?;
+    let manager = Manager::RequestAsync()
+        .and_then(|op| op.join())
+        .map_err(|e| e.to_string())?;
+    let mut value = read(&manager, &target)?;
+    value.process_id = Some(target.pid);
+    value.source = target.name;
+    stamp_observation(&mut value, revision);
+    Ok(value)
 }
 
 #[cfg(test)]
