@@ -128,7 +128,9 @@ mod native {
             {
                 window.destroy().map_err(|error| error.to_string())?;
             } else if !enabled && is_controls(&label) {
-                window.hide().map_err(|error| error.to_string())?;
+                let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
+                // Tao does not track the visibility of this native child window.
+                unsafe { ShowWindow(handle, SW_HIDE) };
             }
         }
         if enabled {
@@ -175,7 +177,7 @@ mod native {
             let mut parent: HWND = null_mut();
             EnumWindows(Some(find_view), &mut parent as *mut HWND as LPARAM);
             if parent.is_null() {
-                let _ = window.hide();
+                ShowWindow(handle, SW_HIDE);
                 return Err("找不到桌面音乐控制挂载层".into());
             }
             let mut current: RECT = std::mem::zeroed();
@@ -206,7 +208,14 @@ mod native {
                     return Err(std::io::Error::last_os_error().to_string());
                 }
                 if created {
-                    SetWindowRgn(handle, CreateRectRgn(0, 0, 0, 0), 0);
+                    let empty = CreateRectRgn(0, 0, 0, 0);
+                    if empty.is_null() {
+                        return Err("无法创建音乐按钮区域".into());
+                    }
+                    if SetWindowRgn(handle, empty, 0) == 0 {
+                        DeleteObject(empty);
+                        return Err(std::io::Error::last_os_error().to_string());
+                    }
                 }
                 if GetParent(handle) != parent {
                     SetParent(handle, parent);
@@ -239,9 +248,7 @@ mod native {
                     return Err(std::io::Error::last_os_error().to_string());
                 }
             }
-            if !created {
-                ShowWindow(handle, SW_SHOWNOACTIVATE);
-            }
+            ShowWindow(handle, SW_SHOWNOACTIVATE);
         }
         Ok(())
     }
@@ -286,13 +293,6 @@ mod native {
             if SetWindowRgn(handle, combined, 1) == 0 {
                 DeleteObject(combined);
                 return Err(std::io::Error::last_os_error().to_string());
-            }
-        }
-        let state = window.state::<std::sync::Arc<crate::AppState>>();
-        let settings = state.settings.lock().map_err(|error| error.to_string())?;
-        if settings.enabled && settings.desktop_card.on_desktop() {
-            unsafe {
-                ShowWindow(handle, SW_SHOWNOACTIVATE);
             }
         }
         Ok(())
